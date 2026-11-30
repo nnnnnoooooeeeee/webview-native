@@ -35,18 +35,19 @@ Download the desktop and phone apps from the **[Releases](../../releases)** page
 3. Click **Add app**, then enter:
    - **Name**: what shows below the icon, e.g. `My Shop`
    - **Website**: e.g. `https://myshop.com`
-   - **Icon**: a square PNG image (1024 × 1024 looks best)
-4. Tick the apps you want and click **Build**.
+   - **Icon**: click **Image** for a square PNG (1024 × 1024 looks best), or
+     **Text** to type your own text and pick its font, size and colors
+4. Click the apps you want and click **Build**.
 5. Check the summary and confirm. A build takes a few seconds per app. When it
    finishes, click **Open folder** to find your APK.
 
 | Choose the apps to build | Add an app |
 |---|---|
-| ![Desktop app: list of apps with two ticked and a Build 2 apps button](docs/screenshots/desktop-apps.png) | ![Desktop app: Add app form with name, website, folder, application ID and icon](docs/screenshots/desktop-add-app.png) |
+| ![Desktop app: app icons with two selected and a Build 2 apps button](docs/screenshots/desktop-apps.png) | ![Desktop app: Add app form with name, website, folder, application ID and icon](docs/screenshots/desktop-add-app.png) |
 | **Watch the build** | **Your APKs are ready** |
-| ![Desktop app: build progress with the steps of the current app and a queue](docs/screenshots/desktop-building.png) | ![Desktop app: finished build with three APKs and an Open output folder button](docs/screenshots/desktop-done.png) |
+| ![Desktop app: build progress as a ring around the current app icon](docs/screenshots/desktop-building.png) | ![Desktop app: finished build with three APKs and an Open folder button](docs/screenshots/desktop-done.png) |
 
-To change an app later, click its pencil button. You can also delete an app
+To change an app later, click the pencil button, then the app. You can also delete it
 from the edit screen. It goes to the Recycle Bin, so you can get it back.
 
 **Fast or Full?** Under **Settings**, *Build method* is set to **Fast**: the app
@@ -134,7 +135,7 @@ the old app first, and they lose its data, such as their login.
 
 | Desktop: Signing screen | Phone: Key tab |
 |:---:|:---:|
-| <img src="docs/screenshots/desktop-signing.png" width="480" alt="Desktop app: Signing key screen with a release key in use"> | <img src="docs/screenshots/phone-key.png" width="200" alt="Phone app: Key tab with Create new and Import buttons"> |
+| <img src="docs/screenshots/desktop-signing.png" width="400" alt="Desktop app: Signing key screen with a release key in use"> | <img src="docs/screenshots/phone-key.png" width="200" alt="Phone app: Key tab with Create new and Import buttons"> |
 
 **Back up your key and its password somewhere safe.** If you lose it, you
 can never update your apps again.
@@ -219,6 +220,7 @@ edit `config.json`:
 | `versionName` | The version people see, e.g. `1.0.0`. |
 | `iconBackground` | *(optional)* Background colour behind the icon, e.g. `#FFFFFF`. Default is white. |
 | `pullToRefresh` | *(optional)* Set to `false` to turn off pull to refresh. Default is on. |
+| `iconText` | *(optional)* Written by the desktop app when `icon.png` was made from text, so you can change that text later. Builds only use `icon.png`. |
 
 If something is missing or wrong, the build stops and tells you what to fix.
 
@@ -228,8 +230,8 @@ If something is missing or wrong, the build stops and tells you what to fix.
 
 To sign apps built by GitHub Actions with your own key, add these four
 secrets under **Settings → Secrets and variables → Actions** in your
-repository. The desktop app's **Signing** screen has a **Copy GitHub secrets**
-button that fills them in for you.
+repository. The desktop app's **Signing** screen has a **GitHub secrets**
+button that shows them for copying.
 
 | Secret | Value |
 |---|---|

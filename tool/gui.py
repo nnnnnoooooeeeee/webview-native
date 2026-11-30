@@ -88,6 +88,71 @@ def reveal(path: Path):
         subprocess.Popen(["xdg-open", str(path if path.is_dir() else path.parent)])
 
 
+def installed_fonts() -> list:
+    """Names of the fonts on this computer, for text icons."""
+    names = set()
+    if sys.platform == "win32":
+        class LOGFONTW(ctypes.Structure):
+            _fields_ = [("lfHeight", ctypes.c_long), ("lfWidth", ctypes.c_long), ("lfEscapement", ctypes.c_long),
+                        ("lfOrientation", ctypes.c_long), ("lfWeight", ctypes.c_long), ("lfItalic", ctypes.c_byte),
+                        ("lfUnderline", ctypes.c_byte), ("lfStrikeOut", ctypes.c_byte), ("lfCharSet", ctypes.c_ubyte),
+                        ("lfOutPrecision", ctypes.c_byte), ("lfClipPrecision", ctypes.c_byte), ("lfQuality", ctypes.c_byte),
+                        ("lfPitchAndFamily", ctypes.c_byte), ("lfFaceName", ctypes.c_wchar * 32)]
+
+        TRUETYPE, SYMBOL_CHARSET, DEFAULT_CHARSET = 4, 2, 1
+        callback_type = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.POINTER(LOGFONTW), ctypes.c_void_p,
+                                           ctypes.c_ulong, ctypes.c_ssize_t)
+
+        def found(font, _metrics, kind, _param):
+            # "@..." are the vertical versions; symbol fonts have no letters.
+            name = font.contents.lfFaceName
+            if kind & TRUETYPE and font.contents.lfCharSet != SYMBOL_CHARSET and not name.startswith("@"):
+                names.add(name)
+            return 1
+
+        user32, gdi32 = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
+        user32.GetDC.restype = ctypes.c_void_p
+        user32.ReleaseDC.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        gdi32.EnumFontFamiliesExW.argtypes = [ctypes.c_void_p, ctypes.POINTER(LOGFONTW), callback_type,
+                                              ctypes.c_ssize_t, ctypes.c_ulong]
+        dc = user32.GetDC(None)
+        gdi32.EnumFontFamiliesExW(dc, ctypes.byref(LOGFONTW(lfCharSet=DEFAULT_CHARSET)), callback_type(found), 0, 0)
+        user32.ReleaseDC(None, dc)
+    elif fc_list := shutil.which("fc-list"):
+        out = subprocess.run([fc_list, "--format", "%{family[0]}\n"], capture_output=True, text=True, errors="replace")
+        names.update(line.strip() for line in out.stdout.splitlines() if line.strip())
+    else:
+        names.update(["Arial", "Courier New", "Georgia", "Helvetica", "Times New Roman", "Verdana"])
+    return sorted(names, key=str.lower)
+
+
+def text_icon_settings(value) -> dict | None:
+    """The settings of a text icon for config.json ("iconText"), or None for an image icon."""
+    if not isinstance(value, dict) or not str(value.get("text") or "").strip():
+        return None
+    color = str(value.get("color"))
+    return {
+        "text": str(value["text"]).strip()[:40],
+        "font": str(value.get("font") or ""),
+        "bold": bool(value.get("bold")),
+        "italic": bool(value.get("italic")),
+        "color": color if COLOR_RE.match(color) else "#000000",
+        "size": value["size"] if isinstance(value.get("size"), (int, float)) else 80,
+    }
+
+
+def png_bytes(url: str) -> bytes | None:
+    """The image in a data:image/png URL made by the page."""
+    prefix = "data:image/png;base64,"
+    if not url.startswith(prefix):
+        return None
+    try:
+        data = base64.b64decode(url[len(prefix):], validate=True)
+    except ValueError:
+        return None
+    return data if data.startswith(b"\x89PNG\r\n\x1a\n") else None
+
+
 def read_key_properties() -> dict:
     props = {}
     if core.KEY_PROPERTIES.is_file():
@@ -135,6 +200,7 @@ class Api:
                 "versionName": cfg.get("versionName", "1.0.0"),
                 "iconBackground": cfg.get("iconBackground", "#FFFFFF"),
                 "pullToRefresh": cfg.get("pullToRefresh", True),
+                "iconText": text_icon_settings(cfg.get("iconText")),
                 "icon": data_url(core.APPS_DIR / folder / "icon.png"),
             })
         last = core.last_build_number()
@@ -206,8 +272,14 @@ class Api:
         path = Path(result[0])
         return {"path": str(path), "dataUrl": data_url(path)}
 
-    def save_app(self, data, old_folder=None, icon_path=None):
-        """Validates and writes apps/<folder>/config.json (+ icon.png). Returns an error text or None."""
+    def list_fonts(self):
+        return installed_fonts()
+
+    def save_app(self, data, old_folder=None, icon_path=None, icon_png=None):
+        """Validates and writes apps/<folder>/config.json (+ icon.png). Returns an error text or None.
+
+        A new icon is either an image file (icon_path) or drawn by the page (icon_png, a data: URL).
+        """
         folder = (data.get("folder") or "").strip()
         others = [a for a in core.available_apps() if a != old_folder]
         if not FOLDER_RE.match(folder):
@@ -227,8 +299,11 @@ class Api:
             return "The version must look like 1.0.0"
         if not COLOR_RE.match(data.get("iconBackground", "")):
             return "The icon background must be a color like #FFFFFF"
-        if not icon_path and not old_folder:
+        if not icon_path and not icon_png and not old_folder:
             return "Pick an icon for the new app."
+        drawn = png_bytes(icon_png) if icon_png else None
+        if icon_png and not drawn:
+            return "The text icon could not be saved. Make it again."
 
         target = core.APPS_DIR / folder
         if old_folder and old_folder != folder:
@@ -237,9 +312,13 @@ class Api:
         config = {k: data[k] for k in ("appName", "appUrl", "applicationId", "versionName", "iconBackground")}
         config["appName"] = config["appName"].strip()
         config["pullToRefresh"] = bool(data.get("pullToRefresh", True))
+        if icon_text := text_icon_settings(data.get("iconText")):
+            config["iconText"] = icon_text
         (target / "config.json").write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         if icon_path:
             shutil.copyfile(icon_path, target / "icon.png")
+        elif drawn:
+            (target / "icon.png").write_bytes(drawn)
         return None
 
     def delete_app(self, folder, also_apks=False):
@@ -479,8 +558,8 @@ def main():
     settings = workspace.load_settings(core.ROOT)
     window = webview.create_window(
         core.APP_TITLE, url=str(WEB_DIR / "index.html"), js_api=api,
-        width=1100, height=740, min_size=(900, 620),
-        background_color="#131318" if settings.get("theme") == "dark" else "#FCF8FF",
+        width=496, height=488, min_size=(480, 440),
+        background_color="#181A30" if settings.get("theme") == "dark" else "#D5D9F5",
     )
     api._window = window
     webview.start(debug=bool(os.environ.get("WEBVIEW_BUILDER_DEBUG")))

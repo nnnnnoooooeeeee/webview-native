@@ -11,10 +11,13 @@ const S = {
   data: null,            // get_state() result
   selected: new Set(),   // folders ticked on the apps screen
   query: "",
+  editing: false,        // apps screen: a click on an icon edits that app
   number: null,          // build number field
-  edit: null,            // { old, form, icon: {path, dataUrl}, appIdLocked, touched: {folder, applicationId} }
-  build: null,           // { number, apps: [...], finished }
+  edit: null,            // { old, form, icon: {path, dataUrl}, text, json, appIdLocked, touched: {folder, applicationId} }
+  build: null,           // { number, apps: [...], details, finished }
   keyTab: "existing",
+  keyReplace: false,     // signing screen: show the forms although a release key is in use
+  fonts: null,           // font names for text icons, loaded when first needed
   setup: null,           // { label, percent, error }
 };
 
@@ -28,7 +31,6 @@ const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 // Stroke icons (24px grid), drawn with currentColor.
 
 const ICONS = {
-  box: '<path d="M21 8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4a2 2 0 0 0 1-1.7Z"/><path d="M3.3 7 12 12l8.7-5M12 22V12"/>',
   folder: '<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
   key: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3M17 6l3 3M14.5 8.5l2 2"/>',
   sliders: '<path d="M4 6h10M20 6h0M4 12h4M14 12h6M4 18h12"/><circle cx="17" cy="6" r="2"/><circle cx="11" cy="12" r="2"/><circle cx="19" cy="18" r="2"/>',
@@ -40,31 +42,11 @@ const ICONS = {
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16v4Z"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15M10 11v6M14 11v6"/>',
-  file: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
-  refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/>',
-  download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>',
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
-  copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
-  play: '<path d="M7 4v16l13-8z" fill="currentColor"/>',
+  back: '<path d="m15 18-6-6 6-6"/>',
 };
 const icon = (name, size = 20) => `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
-
-// 12-point "cookie" shape for status heroes: r = 46 + 3.5 * cos(12 * t), sampled every 3 degrees.
-const COOKIE = (() => {
-  const pts = [];
-  for (let i = 0; i < 120; i++) {
-    const t = (2 * Math.PI * i) / 120;
-    const r = 46 + 3.5 * Math.cos(12 * t);
-    pts.push(`${(50 + r * Math.sin(t)).toFixed(1)} ${(50 - r * Math.cos(t)).toFixed(1)}`);
-  }
-  return `M${pts.join(" L")}Z`;
-})();
-const cookie = (fill, size, inner) =>
-  `<div style="position:relative;width:${size}px;height:${size}px;flex-shrink:0"><svg width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true"><path fill="${fill}" d="${COOKIE}"/></svg><div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center">${inner}</div></div>`;
-
-// Expressive avatar shapes and tones, cycled per app.
-const SHAPES = ["50%", "14px", "50% 50% 50% 12px", "22px 8px 22px 8px"];
 
 //========== HELPERS ==========
 
@@ -86,11 +68,34 @@ function initials(name) {
   return (name || "?").split(/\s+/).filter(Boolean).map((w) => (/^\d+$/.test(w) ? w : w[0])).join("").slice(0, 3).toUpperCase();
 }
 
-function avatar(app, index, selected) {
-  const shape = selected ? "50%" : SHAPES[index % SHAPES.length];
-  const inner = app.icon ? `<img src="${app.icon}" alt="">` : esc(initials(app.appName));
-  return `<span class="avatar" style="border-radius:${shape};background:${esc(app.iconBackground)}">${inner}</span>`;
+/** Text color that can be read on a #RRGGBB background. */
+function inkOn(color) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+  return r * 0.299 + g * 0.587 + b * 0.114 > 140 ? "#1C1F4A" : "#FFFFFF";
 }
+
+/** The app's icon on its background color; its initials when there is no icon. */
+function tile(app, size = 50) {
+  const color = RE.color.test(app.iconBackground || "") ? app.iconBackground : "#FFFFFF";
+  const inner = app.icon ? `<img src="${app.icon}" alt="">` : esc(initials(app.appName));
+  const box = size === 50 ? "" : `width:${size}px;height:${size}px;border-radius:${Math.round(size * 0.32)}px;font-size:${Math.round(size * 0.3)}px;`;
+  return `<span class="tile" style="${box}background:${color};color:${inkOn(color)}">${inner}</span>`;
+}
+
+const appOf = (folder) => S.data.apps.find((a) => a.folder === folder) || { folder, appName: folder };
+
+/** The name below an icon: the folder when several apps share one name. */
+function labelOf(app) {
+  return S.data.apps.filter((a) => a.appName === app.appName).length > 1 ? app.folder : app.appName;
+}
+
+/** A thick check, cross or pencil for badges and step marks. */
+const glyph = (name, size = 10) =>
+  `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" style="stroke-width:4" aria-hidden="true">${ICONS[name]}</svg>`;
+const badge = (name, bg, ink, border = "var(--ground)") =>
+  `<span class="badge" style="background:${bg};color:${ink};border-color:${border}">${glyph(name)}</span>`;
+const progressRing = (share) => `conic-gradient(var(--pri) ${Math.round(share * 360)}deg, var(--rest) 0deg)`;
+const countOf = (n) => (n === 1 ? "1 app" : `${n} apps`);
 
 /** Folder name from an app name: lower case, each run of other characters becomes one "-". */
 const slug = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -107,38 +112,44 @@ const RE = {
   folder: /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/,
 };
 
-function field({ id, label, value, help = "", mono = false, type = "text", locked = false, extra = "" }) {
-  return `<div class="field${locked ? " locked" : ""}" id="f-${id}">
-    <div class="box">
-      <label class="float" for="${id}">${esc(label)}</label>
-      <input id="${id}" data-bind="${id}" type="${type}" value="${esc(value)}" ${locked ? "disabled" : ""} class="${mono ? "mono" : ""}" autocomplete="off" spellcheck="false">
-      ${extra}
-    </div>
-    <span class="help" id="h-${id}">${esc(help)}</span>
+/** A labelled input of the app form. updateEdit() puts its error in the <em> next to the label. */
+function field({ id, label, value, title = "", locked = false, placeholder = "", extra = "", style = "" }) {
+  return `<div class="field" id="f-${id}" style="${style}" title="${esc(title)}">
+    <label for="${id}">${esc(label)}<em id="h-${id}"></em></label>
+    <div class="line"><input class="in" id="${id}" data-bind="${id}" value="${esc(value)}" placeholder="${esc(placeholder)}" ${locked ? "disabled" : ""} autocomplete="off" spellcheck="false">${extra}</div>
   </div>`;
 }
 
-function wavy(percent) {
-  // A sine path, 20px per half wave; the visible part grows with the percentage.
-  const d = "M0 8 q10 -7 20 0" + " t20 0".repeat(60);
-  return `<div class="wavy" role="progressbar" aria-valuenow="${Math.round(percent)}" aria-valuemin="0" aria-valuemax="100">
-    <div class="done" style="width:${Math.max(2, percent)}%"><svg width="1240" height="16" viewBox="0 0 1240 16" aria-hidden="true"><path d="${d}" fill="none" stroke="var(--primary)" stroke-width="4" stroke-linecap="round"/></svg></div>
-    <div class="rest"></div><span class="stop"></span></div>`;
+/** A labelled input of the signing screen. */
+function keyField(id, label, { attrs = "", extra = "", style = "flex:1 1 0" } = {}) {
+  return `<div class="field" style="${style}"><label for="${id}">${label}</label>
+    <div class="line"><input class="in" id="${id}" autocomplete="off" spellcheck="false" ${attrs}>${extra}</div></div>`;
 }
+
+/** A row of choices; options are [value, label, disabled]. */
+function segment(act, key, options, value) {
+  return `<div class="seg">${options.map(([v, label, off]) =>
+    `<button data-act="${act}" data-${key}="${v}" aria-pressed="${v === value}" ${off ? "disabled" : ""}>${label}</button>`).join("")}</div>`;
+}
+
+const note = (kind, html) => `<div class="note ${kind}">${icon("alert")}<span class="text">${html}</span></div>`;
 
 //========== SHELL ==========
 
-function shell(active, content, full = false) {
-  const item = (view, ic, label) =>
-    `<button class="rail-item${active === view ? " active" : ""}" data-act="nav" data-view="${view}"><span class="pill">${icon(ic, 22)}</span>${label}</button>`;
-  return `<nav class="rail" aria-label="Sections">
-      ${item("apps", "box", "Build")}
-      <button class="rail-item" data-act="open-dist"><span class="pill">${icon("folder", 22)}</span>Output</button>
-      ${item("key", "key", "Signing")}
-      <div class="spacer"></div>
-      ${item("settings", "sliders", "Settings")}
-    </nav>
-    <main class="content${full ? " full" : ""}">${content}</main>`;
+const backButton = (label) =>
+  `<button class="btn sm ic" data-act="nav" data-view="apps" aria-label="${label}" title="${label}">${icon("back", 17)}</button>`;
+
+/** The bar at the bottom: the sections on the left (if nav is set), the screen's own buttons on the right. */
+function dock(buttons, { active = "", nav = true, busy = false } = {}) {
+  const debug = S.data.key.status !== "release";
+  const item = (view, ic, label, extra = "") =>
+    `<button class="nav${active === view ? " on" : ""}" data-act="nav" data-view="${view}" aria-label="${label}" title="${label}" ${active === view ? 'aria-current="page"' : ""} ${busy ? "disabled" : ""}>${icon(ic, 19)}${extra}</button>`;
+  const sections = !nav ? "" : `
+    <button class="nav" data-act="open-dist" aria-label="Output folder" title="Output folder">${icon("folder", 19)}</button>
+    ${item("key", "key", debug ? "Signing: debug key" : "Signing: release key", debug ? '<span class="dot"></span>' : "")}
+    ${item("settings", "sliders", "Settings")}
+    <span class="sep"></span>`;
+  return `<div class="dock">${sections}${buttons}</div>`;
 }
 
 function render() {
@@ -148,7 +159,17 @@ function render() {
   if (!d) return;
   if (S.build && !S.build.finished && S.view !== "build") S.view = "build";
   const views = { setup: viewSetup, apps: viewApps, edit: viewEdit, build: viewBuild, key: viewKey, settings: viewSettings };
+  // Redrawing the same screen must not jump: keep the scroll position and the focused button.
+  const same = render.last === S.view;
+  const tops = same ? [...app.querySelectorAll(".scroll")].map((el) => el.scrollTop) : [];
+  const focused = same && app.contains(document.activeElement) ? { ...document.activeElement.dataset } : null;
   app.innerHTML = views[S.view]();
+  render.last = S.view;
+  app.querySelectorAll(".scroll").forEach((el, i) => { if (tops[i]) el.scrollTop = tops[i]; });
+  if (focused?.act) {
+    [...app.querySelectorAll(`[data-act="${focused.act}"]`)]
+      .find((el) => Object.entries(focused).every(([k, v]) => el.dataset[k] === v))?.focus({ preventScroll: true });
+  }
   if (S.view === "edit") updateEdit();
 }
 
@@ -164,79 +185,73 @@ async function reload() {
 function viewSetup() {
   const env = S.data.env;
   const full = env.mode === "full";
-  const row = (ok, title, detail, first, last) => `<div class="row" style="${first ? "border-radius:24px 24px 6px 6px" : last ? "border-radius:6px 6px 24px 24px" : ""}">
-      <span class="dot ${ok ? "ok" : "bad"}">${icon(ok ? "check" : "x")}</span>
-      <span style="flex-grow:1;display:flex;flex-direction:column"><b>${title}</b><span class="muted" style="font-size:12px">${esc(detail)}</span></span></div>`;
+  const row = (ok, title, detail) => `<div class="row well"><span class="mark ${ok ? "ok" : "bad"}">${glyph(ok ? "check" : "x", 15)}</span>
+      <span class="grow col"><b>${title}</b><span class="soft small cut" title="${esc(detail)}">${esc(detail)}</span></span></div>`;
   const s = S.setup;
   const busy = s && !s.error && !s.done;
-  return shell("apps", `<div style="max-width:640px;margin:auto;display:flex;flex-direction:column;gap:22px;width:100%">
-      <div style="display:flex;align-items:center;gap:20px">
-        <span class="dot" style="width:80px;height:80px;border-radius:28px 28px 28px 8px;background:var(--warning-container);color:var(--on-warning-container)">${icon("alert", 38)}</span>
-        <div><h1 style="font-size:36px">${env.ok ? "All set" : "A few tools are missing"}</h1>
-        <p class="subtitle">${full ? "Full builds need Java 17+ and the Android SDK. The builder can install both for you (about 1 GB, once)."
+  const percent = Math.round(s?.percent || 0);
+  return `<section class="sheet scroll" style="margin-top:10px;padding:22px;gap:16px">
+      <div class="line" style="gap:16px;flex-shrink:0">
+        <span class="mark hero ${env.ok ? "ok" : "warn"}">${icon(env.ok ? "check" : "alert", 36)}</span>
+        <div class="grow"><h2>${env.ok ? "All set" : "A few tools are missing"}</h2>
+        <p class="soft">${env.ok ? "Everything needed for building is installed."
+          : full ? "Full builds need Java 17+ and the Android SDK. The builder can install both for you (about 1 GB, once)."
           : "Building needs Java 17+. The builder can install it for you (about 190 MB, once)."}</p></div>
       </div>
-      <div class="list">
-        ${row(true, "Python", "Found: " + env.python, true, false)}
-        ${row(!!env.java, "Java 17 or newer", env.java || "Not found in tools, JAVA_HOME, PATH or Android Studio", false, !full)}
-        ${!full ? "" : row(!!env.sdk, "Android SDK", env.sdk || "Not found in tools, local.properties, ANDROID_HOME or Android Studio", false, true)}
+      <div class="col" style="gap:8px;flex-shrink:0">
+        ${row(true, "Python", "Found: " + env.python)}
+        ${row(!!env.java, "Java 17 or newer", env.java || "Not found in tools, JAVA_HOME, PATH or Android Studio")}
+        ${!full ? "" : row(!!env.sdk, "Android SDK", env.sdk || "Not found in tools, local.properties, ANDROID_HOME or Android Studio")}
       </div>
-      ${s ? `<div style="display:flex;flex-direction:column;gap:8px">
-          <span>${esc(s.error ? "Setup failed: " + s.error : s.label || "Starting…")}</span>
-          ${s.error ? "" : `<div class="bar"><div style="width:${s.percent || 0}%"></div></div>`}</div>` : ""}
-      <div style="display:flex;justify-content:flex-end;gap:8px">
-        <button class="btn btn-text" data-act="check-env" ${busy ? "disabled" : ""}>Check again</button>
-        ${env.ok ? `<button class="btn btn-lg btn-filled" data-act="nav" data-view="apps">Continue</button>`
-          : `<button class="btn btn-lg btn-filled" data-act="install-tools" ${busy ? "disabled" : ""}>${icon("download")}Install for me</button>`}
-      </div>
-    </div>`, true);
+      ${s?.error ? note("bad", "Setup failed: " + esc(s.error)) : ""}
+      ${busy ? `<div class="col" style="gap:7px;flex-shrink:0"><div class="line"><b class="grow">${esc(s.label || "Starting…")}</b><span class="soft">${percent}%</span></div>
+        <div class="track" role="progressbar" aria-valuenow="${percent}" aria-valuemin="0" aria-valuemax="100"><span style="width:${percent}%"></span></div></div>` : ""}
+    </section>
+    ${dock(`<span class="grow"></span>
+      ${env.ok ? `<button class="btn pri" data-act="nav" data-view="apps">Continue</button>`
+        : `<button class="btn bare" data-act="check-env" ${busy ? "disabled" : ""}>Check again</button>
+           <button class="btn pri" data-act="install-tools" ${busy ? "disabled" : ""}>Install for me</button>`}`)}`;
 }
 
 //========== APPS ==========
+
+/** The grid of app icons; button(app) gives each one its attributes, ring and badge. */
+function iconGrid(apps, button, extra = "") {
+  return `<div class="icons scroll">${apps.map((a) => {
+    const b = button(a);
+    return `<button class="app${b.faded ? " faded" : ""}" ${b.attrs} title="${esc(a.appName)} · ${esc(a.folder)} · v${esc(a.versionName)}">
+        <span class="ring" style="background:${b.ring || "transparent"}">${tile(a)}${b.badge || ""}</span><b>${esc(labelOf(a))}</b></button>`;
+  }).join("")}${extra}</div>`;
+}
 
 function viewApps() {
   const d = S.data;
   const q = S.query.toLowerCase();
   const apps = d.apps.filter((a) => !q || a.appName.toLowerCase().includes(q) || a.folder.toLowerCase().includes(q));
   const n = S.selected.size;
-  const key = d.key.status === "release"
-    ? `<span class="chip ok">${icon("check", 18)}Release key</span>`
-    : `<button class="chip warn" data-act="nav" data-view="key">${icon("key", 18)}Debug key</button>`;
-  const cards = apps.map((a, i) => {
-    const on = S.selected.has(a.folder);
-    return `<button class="app-card${on ? " selected" : ""}" data-act="toggle" data-folder="${esc(a.folder)}" aria-pressed="${on}">
-        ${avatar(a, i, on)}
-        <span class="text"><span class="name">${esc(a.appName)}</span><span class="sub">${esc(a.folder)} · v${esc(a.versionName)}</span></span>
-        <span class="btn-icon" role="button" title="Edit" data-act="edit" data-folder="${esc(a.folder)}">${icon("edit", 18)}</span>
-        <span class="box-check">${on ? icon("check", 16) : ""}</span>
-      </button>`;
-  }).join("");
-  return shell("apps", `
-    <div style="display:flex;align-items:flex-end;gap:24px;flex-wrap:wrap">
-      <div style="flex-grow:1"><h1>Build APKs</h1><p class="subtitle">Choose the apps to build. Each one becomes a release APK in the output folder.</p></div>
-      <div class="chips">
-        <span class="chip ok">${icon("check", 18)}${esc((d.env.java || "").split(" (")[0])}</span>
-        <span class="chip ok">${icon("check", 18)}${d.env.mode === "fast" ? "Fast build" : "Full build"}</span>
-        ${key}
-      </div>
-    </div>
-    <div class="toolbar">
-      <label class="search">${icon("search")}<input id="search" data-bind="search" placeholder="Search ${d.apps.length} apps" value="${esc(S.query)}" aria-label="Search apps"></label>
-      <div class="group"><button class="btn btn-tonal" data-act="select-all">Select all</button><button class="btn btn-tonal" data-act="clear">Clear</button></div>
-      <div style="flex-grow:1"></div>
-      <span class="muted"><b style="color:var(--on-surface)">${n}</b> of ${d.apps.length} selected</span>
-    </div>
-    <div class="grid">${cards}
-      <button class="add-card" data-act="add"><span class="avatar">${icon("plus", 24)}</span><span><b style="font-size:15px">Add app</b><br><span class="muted" style="font-size:12px">New folder in apps</span></span></button>
-    </div>
-    <div class="bottom-bar">
-      <div class="field" style="width:200px">
-        <div class="box"><label class="float" for="number">Build number</label><input id="number" data-bind="number" value="${esc(S.number)}" inputmode="numeric"></div>
-        <span class="help">Last local build: ${d.lastBuild || "none"}</span>
-      </div>
-      <div class="grow"></div>
-      <button class="btn btn-fab btn-filled" data-act="plan" ${n ? "" : "disabled"}>${icon("play", 24)}Build ${n === 1 ? "1 app" : n + " apps"}</button>
-    </div>`);
+  const none = d.apps.length === 0;
+  const head = S.editing
+    ? `<div class="head"><h1 class="grow">Choose an app to edit</h1><button class="btn sm on" data-act="edit-mode">Done</button></div>`
+    : `<div class="head">
+        <label class="search">${icon("search", 16)}<input id="search" data-bind="search" placeholder="Search apps" value="${esc(S.query)}" aria-label="Search apps"></label>
+        <button class="btn sm ic" data-act="edit-mode" aria-label="Edit an app" title="Edit an app" ${none ? "disabled" : ""}>${icon("edit", 16)}</button>
+        ${n && n === d.apps.length ? `<button class="btn sm" data-act="clear">Clear</button>` : `<button class="btn sm" data-act="select-all" ${none ? "disabled" : ""}>Select all</button>`}
+      </div>`;
+  const add = S.editing || q ? "" : `<button class="app" data-act="add"><span class="ring"><span class="newtile">${icon("plus", 22)}</span></span><b>Add app</b></button>`;
+  const body = none
+    ? `<div class="empty">
+        <button class="newtile" style="width:84px;height:84px;border-radius:26px" data-act="add" aria-label="Add app">${icon("plus", 34)}</button>
+        <h1 style="padding-top:8px">Add your first app</h1><p class="soft">It needs a name, a website URL and a square icon.</p></div>`
+    : !apps.length ? `<div class="empty"><p class="soft">No app matches this search.</p></div>`
+    : iconGrid(apps, (a) => {
+      if (S.editing) return { attrs: `data-act="edit" data-folder="${esc(a.folder)}"`, badge: badge("edit", "var(--ink)", "var(--ground)") };
+      const on = S.selected.has(a.folder);
+      return { attrs: `data-act="toggle" data-folder="${esc(a.folder)}" aria-pressed="${on}"`, ring: on && "var(--pri)", badge: on && badge("check", "var(--pri)", "var(--on-pri)") };
+    }, add);
+  return `${head}${body}${dock(`
+    <label class="grow line" style="gap:8px;white-space:nowrap" title="Last local build: ${d.lastBuild || "none"}">Build number
+      <input class="in number" id="number" data-bind="number" value="${esc(S.number)}" inputmode="numeric"></label>
+    <button class="btn pri" data-act="plan" ${n && !S.editing ? "" : "disabled"}>${n ? "Build " + countOf(n) : "Build"}</button>`)}`;
 }
 
 //========== EDIT ==========
@@ -248,9 +263,12 @@ function startEdit(folder) {
     form: a ? { ...a } : { appName: "", appUrl: "https://", folder: "", applicationId: "", versionName: "1.0.0", iconBackground: "#FFFFFF", pullToRefresh: true },
     original: a,
     icon: null,
+    text: null, // the text icon being made in the open panel
+    json: false,
     appIdLocked: !!a,
     touched: { folder: !!a, applicationId: !!a },
   };
+  S.editing = false;
   S.view = "edit";
   render();
 }
@@ -259,45 +277,48 @@ function viewEdit() {
   const e = S.edit, f = e.form;
   const swatches = ["#FFFFFF", "#E0E0FF", "#B3F1C6", "#FFDDB4", "#FFD8E8", "#1B1B21"]
     .map((c) => `<button class="swatch${c.toLowerCase() === f.iconBackground.toLowerCase() ? " on" : ""}" style="background:${c}" data-act="swatch" data-color="${c}" aria-label="${c}"></button>`).join("");
-  const bumps = e.original ? `<div class="group" style="margin-top:-4px">${[2, 1, 0].map((p) => {
+  const bumps = !e.original ? "" : `<div class="line" style="gap:3px;flex-shrink:0">${[2, 1, 0].map((p) => {
     const v = bump(e.original.versionName, p);
-    return `<button class="btn btn-tonal" style="height:30px;font-size:12px" data-act="bump" data-version="${v}">${v}</button>`;
-  }).join("")}</div>` : "";
-  return shell("apps", `
-    <div class="topbar">
-      <button class="btn-icon" data-act="nav" data-view="apps" aria-label="Close without saving">${icon("x", 22)}</button>
-      <h2 style="flex-grow:1">${e.original ? "Edit " + esc(e.original.appName) : "Add app"}</h2>
-      <button class="btn btn-lg btn-filled" data-act="save" id="save-btn">${icon("check")}Save</button>
+    return `<button class="btn xs tall" style="padding:0 5px;font-size:11px" data-act="bump" data-version="${v}" title="Set the version to ${v}">${v}</button>`;
+  }).join("")}</div>`;
+  return `<div class="head">${backButton("Close without saving")}
+      <h1 class="grow cut">${e.original ? "Edit " + esc(e.original.appName) : "Add app"}</h1>
+      <button class="btn sm mono" data-act="json">${e.json ? "Form" : "config.json"}</button>
     </div>
-    <div class="form-cols">
-      <div class="form">
-        ${field({ id: "appName", label: "App name", value: f.appName, help: "Shown below the icon on the phone." })}
-        ${field({ id: "appUrl", label: "Website URL", value: f.appUrl, mono: true, help: "The page the app opens." })}
-        <div class="two">
-          ${field({ id: "folder", label: "Folder", value: f.folder, mono: true, help: "Filled in from the app name." })}
-          <div>${field({ id: "versionName", label: "Version", value: f.versionName, help: "e.g. 1.0.0" })}${bumps}</div>
+    <section class="sheet scroll" ${e.json ? "" : "hidden"}><pre class="mono" id="preview-json" style="line-height:20px"></pre></section>
+    <section class="sheet scroll" style="flex-direction:row;gap:18px;padding:16px 18px" ${e.json ? "hidden" : ""}>
+      <div class="col" style="width:100px;flex-shrink:0;align-items:center;gap:8px">
+        <button class="icon-pick" id="preview-icon" data-act="change-icon" aria-label="Change the icon"></button>
+        <b class="cut" id="preview-name" style="max-width:100px;font-size:12px;font-weight:700"></b>
+        <div class="line" style="gap:4px">
+          <button class="btn xs" id="icon-image" style="padding:0 8px" data-act="pick-icon" title="Use an image: square PNG, 1024 × 1024 recommended">Image</button>
+          <button class="btn xs" id="icon-text" style="padding:0 10px" data-act="text-icon" title="Make an icon from your own text">Text</button>
         </div>
-        ${field({ id: "applicationId", label: "Application ID", value: f.applicationId, mono: true, locked: e.appIdLocked,
-          extra: e.appIdLocked ? `<button class="btn btn-text" data-act="unlock-id">Unlock</button>` : "" })}
-        <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
-          <span class="muted" style="width:120px">Icon background</span>
-          <div class="swatches">${swatches}</div>
-          <input data-bind="iconBackground" id="iconBackground" class="mono" value="${esc(f.iconBackground)}" style="width:90px;border:1px solid var(--outline);border-radius:8px;padding:6px 8px;background:transparent">
+        <div class="field" style="align-items:center;gap:6px;padding-top:4px" id="f-iconBackground">
+          <span class="cap">Background</span>
+          <div style="display:grid;grid-template-columns:repeat(3,26px);gap:6px">${swatches}</div>
+          <input class="in mono" id="iconBackground" data-bind="iconBackground" value="${esc(f.iconBackground)}" aria-label="Icon background color" style="width:90px;height:30px;padding:0;text-align:center">
         </div>
-        <label class="check"><input type="checkbox" data-bind="pullToRefresh" ${f.pullToRefresh ? "checked" : ""}>Pull to refresh (swipe down at the top of the page to reload)</label>
-        ${e.original ? `<div style="margin-top:auto"><button class="btn btn-danger-outlined" data-act="ask-delete">${icon("trash", 18)}Delete app…</button></div>` : ""}
-        <div id="edit-error"></div>
       </div>
-      <aside class="side">
-        <div class="preview">
-          <span class="avatar" id="preview-icon"></span>
-          <b id="preview-name" style="font-size:13px;color:var(--on-nav-indicator)"></b>
-          <button class="btn btn-tonal" style="width:100%" data-act="pick-icon">${icon("image", 18)}${e.original ? "Replace icon.png" : "Choose icon"}</button>
-          <span style="font-size:12px;color:var(--on-nav-indicator);text-align:center">Square PNG, 1024 × 1024 recommended.</span>
+      <div class="grow col" style="gap:9px">
+        <div id="edit-error"></div>
+        ${field({ id: "appName", label: "App name", value: f.appName, placeholder: "Shown below the icon" })}
+        ${field({ id: "appUrl", label: "Website URL", value: f.appUrl, title: "The page the app opens." })}
+        <div class="line" style="gap:8px;align-items:flex-end">
+          ${field({ id: "folder", label: "Folder", value: f.folder, title: "Filled in from the app name.", style: "flex:1 1 0" })}
+          ${field({ id: "versionName", label: "Version", value: f.versionName, style: "width:78px;flex-shrink:0" })}
+          ${bumps}
         </div>
-        <div class="code mono" id="preview-json"></div>
-      </aside>
-    </div>`);
+        ${field({ id: "applicationId", label: "Application ID", value: f.applicationId, locked: e.appIdLocked,
+          title: e.appIdLocked ? "Locked: changing it makes phones treat this as a different app." : "Unique. Do not change it after the app is released.",
+          extra: e.appIdLocked ? `<button class="btn xs tall" data-act="unlock-id">Unlock</button>` : "" })}
+        <label class="check" style="padding-top:3px" title="Swipe down at the top of the page to reload"><input type="checkbox" data-bind="pullToRefresh" ${f.pullToRefresh ? "checked" : ""}>Pull to refresh</label>
+      </div>
+    </section>
+    ${dock(`${e.original ? `<button class="btn badtext" style="padding:0 14px" data-act="ask-delete">Delete app…</button>` : ""}
+      <span class="grow"></span>
+      <button class="btn bare" data-act="nav" data-view="apps">Cancel</button>
+      <button class="btn pri" style="width:110px" data-act="save" id="save-btn">Save</button>`, { nav: false })}`;
 }
 
 function bump(version, part) {
@@ -321,33 +342,151 @@ function updateEdit() {
   const owner = others.find((a) => a.applicationId === f.applicationId);
   const errors = {
     appName: f.appName.trim() ? null : "Enter a name",
-    appUrl: RE.url.test(f.appUrl) ? null : "Start the URL with http:// or https://",
-    folder: !RE.folder.test(f.folder) ? "Letters, digits, -, _ and . only" : others.some((a) => a.folder === f.folder) ? "Another app uses this folder" : null,
-    versionName: RE.version.test(f.versionName) ? null : "Use numbers like 1.0.0",
-    applicationId: !RE.appId.test(f.applicationId) ? "Use the form com.company.app"
-      : owner ? `Already used by ${owner.appName}. Two apps with one ID replace each other on the phone.` : null,
+    appUrl: RE.url.test(f.appUrl) ? null : "Start with http:// or https://",
+    folder: !RE.folder.test(f.folder) ? "Letters, digits, - _ ." : others.some((a) => a.folder === f.folder) ? "Already used" : null,
+    versionName: RE.version.test(f.versionName) ? null : "Invalid",
+    applicationId: !RE.appId.test(f.applicationId) ? "Use the form com.company.app" : owner ? `Already used by ${owner.appName}` : null,
+    iconBackground: RE.color.test(f.iconBackground) ? null : "Use #RRGGBB",
   };
-  const helps = {
-    appName: "Shown below the icon on the phone.", appUrl: "The page the app opens.", folder: "Filled in from the app name.",
-    versionName: "e.g. 1.0.0",
-    applicationId: e.appIdLocked ? "Locked: changing it makes phones treat this as a different app." : "Unique. Do not change it after the app is released.",
-  };
+  // Fields of a new app that were not filled in yet are not shown as errors.
+  const blank = { appName: !f.appName, appUrl: !e.original && f.appUrl === "https://", folder: !f.folder && !e.touched.folder };
   for (const [id, err] of Object.entries(errors)) {
-    document.getElementById("f-" + id)?.classList.toggle("error", !!err && !(id === "appName" && !f.appName));
+    const shown = err && !blank[id] ? err : "";
+    document.getElementById("f-" + id)?.classList.toggle("error", !!shown);
     const help = document.getElementById("h-" + id);
-    if (help) help.textContent = err && !(id === "appName" && !f.appName) ? err : helps[id];
+    if (help) { help.textContent = shown; help.title = shown; }
   }
   const iconUrl = e.icon?.dataUrl || e.original?.icon;
-  const prev = $("#preview-icon");
-  if (prev) {
-    prev.style.background = RE.color.test(f.iconBackground) ? f.iconBackground : "#FFFFFF";
-    prev.innerHTML = iconUrl ? `<img src="${iconUrl}" alt="">` : esc(initials(f.appName));
+  if ($("#preview-icon")) {
+    $("#preview-icon").innerHTML = iconUrl || e.original
+      ? tile({ ...f, icon: iconUrl }, 78)
+      : `<span class="newtile">${icon("image", 30)}</span>`;
   }
+  $("#icon-image")?.classList.toggle("on", !!iconUrl && !f.iconText);
+  $("#icon-text")?.classList.toggle("on", !!iconUrl && !!f.iconText);
   if ($("#preview-name")) $("#preview-name").textContent = f.appName || "App name";
-  const json = { appName: f.appName, appUrl: f.appUrl, applicationId: f.applicationId, versionName: f.versionName, iconBackground: f.iconBackground, pullToRefresh: f.pullToRefresh };
-  if ($("#preview-json")) $("#preview-json").textContent = `apps/${f.folder}/config.json\n` + JSON.stringify(json, null, 2);
-  const valid = Object.values(errors).every((x) => !x) && RE.color.test(f.iconBackground) && (e.old || e.icon);
+  const json = { appName: f.appName, appUrl: f.appUrl, applicationId: f.applicationId, versionName: f.versionName, iconBackground: f.iconBackground, pullToRefresh: f.pullToRefresh, ...(f.iconText ? { iconText: f.iconText } : {}) };
+  if ($("#preview-json")) $("#preview-json").textContent = `apps/${f.folder}/config.json\n\n` + JSON.stringify(json, null, 2);
+  const valid = Object.values(errors).every((x) => !x) && (e.old || e.icon);
   if ($("#save-btn")) $("#save-btn").disabled = !valid;
+}
+
+//========== TEXT ICON ==========
+// icon.png drawn from the user's own text. Transparent, so the icon background
+// color stays a separate setting. The text's settings are kept in config.json
+// ("iconText") so that it can be changed later.
+
+const APP_FONT = "Nunito Sans";
+const TEXT_COLORS = ["#FFFFFF", "#1C1F4A", "#3B41A5", "#1F6B43", "#A8231B", "#8A4510"];
+const BACK_COLORS = ["#FFFFFF", "#E0E0FF", "#B3F1C6", "#FFDDB4", "#3B41A5", "#1B1B21"];
+
+// Android shows 72 of the 108 dp of an adaptive icon, and the build insets icon.png
+// by 20% (64.8 dp): it fills 90% of the shown part. Launchers never cut into the
+// middle 66 dp circle, so text at 100% just fits into that circle.
+const SAFE_CIRCLE = 66 / 64.8;
+
+/** Draws the text into a square canvas, centered by its visible shape. */
+function drawTextIcon(canvas, t) {
+  const side = canvas.width;
+  const c = canvas.getContext("2d");
+  c.clearRect(0, 0, side, side);
+  const lines = t.text.trim().split("\n").map((l) => l.trim());
+  const setFont = (px) => { c.font = `${t.italic ? "italic " : ""}${t.bold ? 700 : 400} ${px}px "${t.font.replace(/["\\]/g, "")}", "${APP_FONT}", sans-serif`; };
+  setFont(100);
+  const m = lines.map((l) => c.measureText(l));
+  const gap = 110; // line distance at 100px
+  const width = Math.max(...m.map((x) => x.actualBoundingBoxLeft + x.actualBoundingBoxRight));
+  const ascent = m[0].actualBoundingBoxAscent;
+  const height = ascent + m[m.length - 1].actualBoundingBoxDescent + gap * (lines.length - 1);
+  if (!(width > 0 && height > 0)) return;
+  const scale = Math.min(side / width, side / height, (side * SAFE_CIRCLE) / Math.hypot(width, height)) * (t.size / 100);
+  setFont(100 * scale);
+  c.fillStyle = t.color;
+  lines.forEach((l, i) => c.fillText(l,
+    side / 2 - ((m[i].actualBoundingBoxRight - m[i].actualBoundingBoxLeft) / 2) * scale,
+    side / 2 + (ascent - height / 2 + gap * i) * scale));
+}
+
+async function openTextIcon() {
+  const e = S.edit, f = e.form;
+  if (!S.fonts) S.fonts = (await api("list_fonts")) || [];
+  const color = RE.color.test(f.iconBackground) ? f.iconBackground.toUpperCase() : "#FFFFFF";
+  e.text = { text: initials(f.appName).replace("?", ""), font: APP_FONT, bold: true, italic: false, color: inkOn(color), size: 80, ...f.iconText, background: color };
+  const t = e.text;
+  const fonts = [...new Set([APP_FONT, t.font, ...S.fonts])];
+  await document.fonts.load(`700 20px "${APP_FONT}"`);
+  const toggle = (key, label, style) => `<button class="btn xs tall ic" style="${style}" data-act="text-toggle" data-key="${key}" aria-label="${label}" title="${label}">${label[0]}</button>`;
+  const colors = (key, label, list) => `<div class="field"><span class="cap">${label}</span><div class="line">
+      ${list.map((v) => `<button class="swatch" style="background:${v}" data-act="text-color" data-key="${key}" data-color="${v}" aria-label="${label} ${v}"></button>`).join("")}
+      <input type="color" id="t-${key}-any" data-bind="t-${key}" aria-label="${label}, any color" title="Any color">
+      <input class="in mono" id="t-${key}" data-bind="t-${key}" aria-label="${label} code" style="height:28px;padding:0 4px;text-align:center" maxlength="7" spellcheck="false"></div></div>`;
+  dialog("Text icon", `
+    <h2>Text icon</h2>
+    <div class="body scroll" style="flex-direction:row;gap:16px">
+      <div class="col" style="width:112px;flex-shrink:0;align-items:center;gap:8px">
+        <span class="mask" style="width:108px;height:108px;border-radius:34px"><canvas width="432" height="432"></canvas></span>
+        <b class="cut" style="max-width:112px;font-size:12px;font-weight:700">${esc(f.appName || "App name")}</b>
+        <div class="line" style="gap:10px">
+          <span class="mask" style="width:50px;height:50px;border-radius:50%"><canvas width="200" height="200"></canvas></span>
+          <span class="mask" style="width:50px;height:50px;border-radius:10px"><canvas width="200" height="200"></canvas></span>
+        </div>
+        <span class="soft small" style="text-align:center">As on phones: each one uses its own shape.</span>
+      </div>
+      <div class="grow col" style="gap:8px;padding:1px">
+        <div class="field"><label for="t-text">Text</label><textarea class="in" id="t-text" data-bind="t-text" rows="2" maxlength="40" spellcheck="false" placeholder="Enter starts a new line">${esc(t.text)}</textarea></div>
+        <div class="field"><label for="t-font">Font</label><div class="line">
+          <select class="in" id="t-font" data-bind="t-font">${fonts.map((n) => `<option style="font-family:'${esc(n)}'" ${n === t.font ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
+          ${toggle("bold", "Bold", "font-weight:800")}${toggle("italic", "Italic", "font-style:italic")}</div></div>
+        <div class="field"><label for="t-size">Size<span id="t-size-value"></span></label><input type="range" id="t-size" data-bind="t-size" min="20" max="100" value="${t.size}"></div>
+        ${colors("color", "Text color", TEXT_COLORS)}
+        ${colors("background", "Background", BACK_COLORS)}
+      </div>
+    </div>
+    <div class="actions"><button class="btn bare" data-act="close-dialog">Cancel</button>
+      <button class="btn pri" id="t-use" data-act="use-text-icon">Use this icon</button></div>`);
+  updateTextIcon();
+  $("#t-text").focus();
+}
+
+/** Redraws the previews of the open panel without redrawing its inputs. */
+function updateTextIcon() {
+  const t = S.edit.text;
+  document.querySelectorAll(".mask").forEach((el) => {
+    el.style.background = t.background;
+    drawTextIcon(el.firstElementChild, t);
+  });
+  for (const key of ["color", "background"]) {
+    const code = $("#t-" + key);
+    if (document.activeElement !== code) code.value = t[key];
+    code.classList.toggle("wrong", !RE.color.test(code.value));
+    $(`#t-${key}-any`).value = t[key].toLowerCase();
+  }
+  document.querySelectorAll('[data-act="text-color"]').forEach((el) => el.classList.toggle("on", el.dataset.color === t[el.dataset.key].toUpperCase()));
+  document.querySelectorAll('[data-act="text-toggle"]').forEach((el) => { el.classList.toggle("on", t[el.dataset.key]); el.setAttribute("aria-pressed", t[el.dataset.key]); });
+  $("#t-size-value").textContent = t.size + "%";
+  $("#t-use").disabled = !t.text.trim();
+}
+
+/** An input of the panel changed; key is its data-bind without "t-". */
+function textIconInput(key, value) {
+  const t = S.edit.text;
+  if (key === "size") t.size = Number(value);
+  else if (key === "color" || key === "background") { if (RE.color.test(value)) t[key] = value.toUpperCase(); }
+  else t[key] = value;
+  updateTextIcon();
+}
+
+function useTextIcon() {
+  const e = S.edit;
+  const { background, ...settings } = e.text;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1024;
+  drawTextIcon(canvas, settings);
+  e.icon = { dataUrl: canvas.toDataURL("image/png") };
+  e.form.iconText = { ...settings, text: settings.text.trim() };
+  e.form.iconBackground = background;
+  closeDialog();
+  render();
 }
 
 //========== BUILD ==========
@@ -357,26 +496,26 @@ async function showPlan() {
   const number = parseInt(S.number, 10);
   if (!(number > 0)) return snackbar("The build number must be a whole number, starting at 1.");
   const plan = await api("plan", folders, number);
-  const chips = folders.map((f) => {
-    const a = S.data.apps.find((x) => x.folder === f);
-    return `<span class="chip" style="background:var(--nav-indicator);color:var(--on-nav-indicator);border:0;border-radius:16px">${esc(a?.appName || f)}</span>`;
-  }).join("");
-  const warns = plan.warnings.map((w) => `<div class="banner warn">${icon("alert")}<span>${esc(w)}</span></div>`).join("");
-  dialog(`
-    <div style="display:flex;align-items:center;gap:16px">${cookie("var(--primary-container)", 52, `<span style="color:var(--on-primary-container)">${icon("play", 22)}</span>`)}
-      <div><h2>Start the build?</h2><p class="subtitle" style="margin:0">${folders.length} app${folders.length > 1 ? "s" : ""}, ${plan.mode === "fast" ? "a few seconds" : "about a minute"} each.</p></div></div>
-    <div class="chips">${chips}</div>
-    <dl class="facts">
-      <dt>Build number</dt><dd><b>${number}</b></dd>
-      <dt>Output</dt><dd class="mono">${esc(plan.output)}</dd>
-      <dt>Signing</dt><dd>${esc(plan.signing)}</dd>
-      <dt>Method</dt><dd>${plan.mode === "fast" ? "Fast (ready-made template)" : "Full (Gradle)"}</dd>
-      <dt>Java</dt><dd>${esc(plan.java)}</dd>
-      ${plan.mode === "full" ? `<dt>SDK</dt><dd class="mono">${esc(plan.sdk)}</dd>` : ""}
-    </dl>
-    ${warns}
-    <div class="actions"><button class="btn btn-text" data-act="close-dialog">Cancel</button>
-      <button class="btn btn-filled" data-act="start-build">${icon("play", 18)}Start build</button></div>`);
+  const apps = folders.map(appOf);
+  const fact = (name, value, mono = false) => `<dt>${name}</dt><dd ${mono ? 'class="mono"' : ""} title="${esc(value)}">${esc(value)}</dd>`;
+  dialog("Start the build?", `
+    <div class="line" style="gap:8px;flex-shrink:0"><div class="grow"><h2>Start the build?</h2>
+      <p class="soft">${countOf(folders.length)}, ${plan.mode === "fast" ? "a few seconds" : "about a minute"} each.</p></div>
+      ${apps.slice(0, 5).map((a) => tile(a, 32)).join("")}${apps.length > 5 ? `<b>+${apps.length - 5}</b>` : ""}</div>
+    <div class="body scroll">
+      <dl class="facts">
+        ${fact("Apps", apps.map(labelOf).join(", "))}
+        ${fact("Build number", number)}
+        ${fact("Output", plan.output, true)}
+        ${fact("Signing", plan.signing)}
+        ${fact("Method", plan.mode === "fast" ? "Fast (ready-made template)" : "Full (Gradle)")}
+        ${fact("Java", plan.java)}
+        ${plan.mode === "full" ? fact("SDK", plan.sdk, true) : ""}
+      </dl>
+      ${plan.warnings.map((w) => note("warn", esc(w))).join("")}
+    </div>
+    <div class="actions"><button class="btn bare" data-act="close-dialog">Cancel</button>
+      <button class="btn pri" data-act="start-build">Start build</button></div>`);
 }
 
 function startBuild() {
@@ -387,9 +526,11 @@ function startBuild() {
     number,
     steps: S.data.env.steps,
     started: Date.now(),
-    apps: folders.map((f) => ({ folder: f, name: S.data.apps.find((a) => a.folder === f)?.appName || f, status: "waiting", steps: [], line: "" })),
+    apps: folders.map((f) => ({ folder: f, name: labelOf(appOf(f)), status: "waiting", steps: [], line: "" })),
+    details: false,
     finished: null,
   };
+  S.query = "";
   S.view = "build";
   render();
   api("start_build", folders, number);
@@ -401,45 +542,52 @@ function viewBuild() {
   if (b.finished) return viewResults();
   const done = b.apps.filter((a) => !["waiting", "running"].includes(a.status)).length;
   const cur = b.apps.find((a) => a.status === "running");
-  // Overall: finished apps plus the share of build steps seen in the current one.
+  // Share of the build steps seen so far in the current app.
   const share = cur ? cur.steps.length / (b.steps.length + 1) : 0;
-  const percent = ((done + share) / b.apps.length) * 100;
-  const steps = cur ? b.steps.map((s, i) => {
-    const seen = cur.steps.includes(s);
-    const now = seen && i === cur.steps.length - 1;
-    const mark = seen && !now ? `<span class="dot ok" style="width:24px;height:24px">${icon("check", 14)}</span>`
-      : now ? `<svg class="spin" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="var(--primary-container)" stroke-width="3"/><path d="M12 3a9 9 0 0 1 9 9" fill="none" stroke="var(--primary)" stroke-width="3" stroke-linecap="round"/></svg>`
-      : `<span style="width:20px;height:20px;margin:0 2px;border-radius:50%;border:2px solid var(--outline-variant)"></span>`;
-    return `<li class="${now ? "now" : seen ? "" : "later"}">${mark}${s}</li>`;
-  }).join("") : "";
-  const queue = b.apps.map((a) => {
-    const dot = a.status === "ok" ? `<span class="dot ok" style="width:36px;height:36px">${icon("check", 18)}</span>`
-      : a.status === "running" ? `<span class="dot" style="width:36px;height:36px;border-radius:12px;background:var(--primary);color:var(--on-primary);font-weight:800;font-size:12px">${esc(initials(a.name))}</span>`
-      : ["failed", "cancelled"].includes(a.status) ? `<span class="dot bad" style="width:36px;height:36px">${icon("x", 18)}</span>`
-      : `<span class="dot wait" style="width:36px;height:36px;font-size:12px;font-weight:800">${esc(initials(a.name))}</span>`;
-    const detail = { ok: `Built in ${a.seconds?.toFixed(0)}s · ${a.size}`, running: "Building…", failed: "Failed", cancelled: "Cancelled", waiting: "Waiting" }[a.status];
-    return `<div class="row" style="${a.status === "running" ? "background:var(--primary-container);color:var(--on-primary-container)" : ""}">${dot}
-      <span style="display:flex;flex-direction:column"><b>${esc(a.name)}</b><span style="font-size:12px">${detail}</span></span></div>`;
+  const step = cur?.steps[cur.steps.length - 1] || (cur || !done ? "Starting…" : "Finishing…");
+  return `<div class="head"><h1>Build ${b.number}</h1>
+      <span class="grow sub"><span id="elapsed">${elapsed(b.started)}</span> elapsed</span>
+      <button class="btn sm" data-act="details">${b.details ? "Show icons" : "Details"}</button></div>
+    ${b.details ? buildDetails(b, cur, share, step) : buildIcons(b, share)}
+    ${dock(`<span class="grow col"><b class="cut">Building ${Math.min(done + 1, b.apps.length)} of ${b.apps.length}</b>
+        <span class="soft small cut">${cur ? esc(cur.name) + " · " : ""}${esc(step)}</span></span>
+      <button class="btn" data-act="cancel-build">Cancel</button>`, { busy: true })}`;
+}
+
+/** The app icons while building: a ring fills around the current app. */
+function buildIcons(b, share) {
+  return iconGrid(S.data.apps, (a) => {
+    const job = b.apps.find((x) => x.folder === a.folder);
+    const attrs = `tabindex="-1" style="cursor:default"`;
+    if (!job) return { attrs, faded: true };
+    if (job.status === "ok") return { attrs, ring: "var(--ok)", badge: badge("check", "var(--ok)", "var(--on-ok)") };
+    if (["failed", "cancelled"].includes(job.status)) return { attrs, ring: "var(--bad)", badge: badge("x", "var(--bad)", "var(--on-bad)") };
+    return { attrs, ring: job.status === "running" ? progressRing(share) : "var(--rest)" };
+  });
+}
+
+/** The steps of the current app, the queue and the latest output line. */
+function buildDetails(b, cur, share, step) {
+  const steps = b.steps.map((s) => {
+    const i = cur ? cur.steps.indexOf(s) : -1;
+    const now = i >= 0 && i === cur.steps.length - 1;
+    return `<li class="${now ? "now" : i >= 0 ? "done" : "later"}"><i>${glyph("check")}</i><span class="cut">${esc(s)}</span></li>`;
   }).join("");
-  return shell("apps", `
-    <div style="display:flex;align-items:center;gap:16px">
-      <div style="flex-grow:1"><h1>Building ${Math.min(done + 1, b.apps.length)} of ${b.apps.length}</h1>
-      <p class="subtitle">Build ${b.number} · elapsed <span class="mono" id="elapsed">${elapsed(b.started)}</span></p></div>
-      <button class="btn btn-outlined" data-act="cancel-build" style="height:48px">${icon("x", 18)}Cancel</button>
-    </div>
-    ${wavy(percent)}
-    <div style="display:flex;gap:16px">
-      <section class="card" style="flex-grow:1;display:flex;gap:24px;min-width:0">
-        ${cur ? `<div class="spin-slow">${cookie("var(--primary-container)", 112, "")}</div>
-        <div style="flex-grow:1;display:flex;flex-direction:column;gap:14px;min-width:0">
-          <div><h2>${esc(cur.name)}</h2><p class="muted" style="margin:2px 0 0;font-size:13px">${esc(cur.folder)}</p></div>
-          <ol class="steps">${steps}</ol></div>` : `<span class="muted">Finishing…</span>`}
-      </section>
-      <section style="width:300px;flex-shrink:0;display:flex;flex-direction:column;gap:6px">
-        <span class="label" style="margin:0 0 4px 4px">Queue</span><div class="list">${queue}</div>
-      </section>
-    </div>
-    <div class="log mono" id="log-line">${esc(cur?.line || " ")}</div>`, true);
+  const queue = b.apps.map((a) => {
+    const width = a.status === "running" ? Math.round(share * 100) : a.status === "waiting" ? 0 : 100;
+    const color = a.status === "ok" ? "var(--ok)" : ["failed", "cancelled"].includes(a.status) ? "var(--bad)" : "var(--pri)";
+    const text = { ok: `Built in ${a.seconds?.toFixed(0)}s`, running: "Building…", failed: "Failed", cancelled: "Cancelled", waiting: "Waiting" }[a.status];
+    return `<div class="line" style="gap:10px;flex-shrink:0"><b class="cut" style="width:92px;flex-shrink:0">${esc(a.name)}</b>
+      <span class="track grow"><span style="width:${width}%;background:${color}"></span></span>
+      <span class="soft small" style="width:76px;flex-shrink:0;text-align:right">${text}</span></div>`;
+  }).join("");
+  return `<section class="sheet" aria-label="Build details">
+      ${cur ? `<div class="line" style="gap:18px;flex-shrink:0">
+        <span style="padding:7px;flex-shrink:0;border-radius:32px;background:${progressRing(share)}">${tile(appOf(cur.folder), 82)}</span>
+        <ol class="steps">${steps}</ol></div>` : `<span class="soft">${step}</span>`}
+      <div class="grow col scroll" style="gap:6px;min-height:0">${queue}</div>
+      <div class="log mono cut" id="log-line">${esc(cur?.line || " ")}</div>
+    </section>`;
 }
 
 function elapsed(start) {
@@ -452,159 +600,138 @@ function viewResults() {
   const ok = b.apps.filter((a) => a.status === "ok");
   const title = fin.cancelled ? "Build cancelled" : ok.length === b.apps.length ? (ok.length === 1 ? "Your APK is ready" : `All ${ok.length} APKs are ready`) : `${ok.length} of ${b.apps.length} APKs ready`;
   const rows = b.apps.map((a) => {
-    if (a.status === "ok") {
-      return `<div class="row result">${`<span class="dot ok">${icon("check")}</span>`}
-        <span style="width:170px;display:flex;flex-direction:column"><b>${esc(a.name)}</b><span class="muted" style="font-size:12px">${a.seconds.toFixed(0)}s</span></span>
-        <span class="mono" style="flex-grow:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px">${esc(a.name_apk)}</span>
-        <span class="muted" style="width:60px;text-align:right">${esc(a.size)}</span>
-        <button class="btn-icon" data-act="reveal" data-path="${esc(a.apk)}" title="Show in folder">${icon("folder")}</button></div>`;
-    }
-    const reason = (a.reason || []).join("\n") + ((a.hints || []).length ? "\n\n" + a.hints.join("\n") : "");
-    return `<div class="result ${a.status === "failed" ? "failed" : ""}">
-      <div class="row" style="background:transparent"><span class="dot bad">${icon("x")}</span>
-        <span style="width:170px;display:flex;flex-direction:column"><b>${esc(a.name)}</b><span style="font-size:12px">${a.status === "failed" ? "Failed" : "Cancelled"}</span></span>
-        <span style="flex-grow:1"></span>
-        ${a.status === "failed" ? `<button class="btn btn-danger" data-act="retry" data-folder="${esc(a.folder)}">${icon("refresh", 16)}Retry</button>` : ""}</div>
-      ${reason ? `<pre class="mono">${esc(reason)}</pre>` : ""}</div>`;
+    const good = a.status === "ok", failed = a.status === "failed";
+    const mark = good ? badge("check", "var(--ok)", "var(--on-ok)", "var(--sheet)")
+      : failed ? badge("x", "var(--bad)", "var(--on-bad)", "var(--sheet)") : badge("x", "var(--soft)", "var(--sheet)", "var(--sheet)");
+    const reason = failed ? (a.reason || []).join("\n") + ((a.hints || []).length ? "\n\n" + a.hints.join("\n") : "") : "";
+    const sub = good ? esc(a.name_apk) : failed ? "Failed" : "Cancelled";
+    return `<div class="col" style="flex-shrink:0;gap:6px;padding:3px 0">
+      <div class="row"><span style="position:relative">${tile(appOf(a.folder), 38)}${mark}</span>
+        <span class="grow col"><b class="cut">${esc(a.name)}</b><span class="soft small cut" title="${sub}">${sub}</span></span>
+        ${good ? `<span class="soft small" style="white-space:nowrap">${esc(a.size)}</span><button class="btn xs" data-act="reveal" data-path="${esc(a.apk)}" aria-label="Show in folder" title="Show in folder">${icon("folder", 16)}</button>` : ""}
+        ${failed ? `<button class="btn xs bad" data-act="retry" data-folder="${esc(a.folder)}">Retry</button>` : ""}</div>
+      ${reason ? `<pre class="note bad mono scroll">${esc(reason)}</pre>` : ""}</div>`;
   }).join("");
-  const heroFill = ok.length ? "var(--success-container)" : "var(--error-container)";
-  const heroIcon = ok.length ? `<span style="color:var(--on-success-container)">${icon("check", 44)}</span>` : `<span style="color:var(--on-error-container)">${icon("x", 44)}</span>`;
-  return shell("apps", `
-    <div style="display:flex;align-items:center;gap:22px">${cookie(heroFill, 96, heroIcon)}
-      <div><h1 style="font-size:44px;line-height:50px">${title}</h1>
-      <p class="subtitle">Build ${b.number} · ${Math.round(fin.seconds)}s</p></div></div>
-    <div class="list">${rows}</div>
-    <div style="margin-top:auto;display:flex;align-items:center;gap:10px">
-      <span class="muted mono" style="flex-grow:1;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(fin.log)}</span>
-      <button class="btn btn-text" data-act="build-more">Build more</button>
-      <button class="btn btn-tonal" data-act="reveal" data-path="${esc(fin.log)}">${icon("file", 18)}Open log</button>
-      <button class="btn btn-lg btn-filled" data-act="open-dist">${icon("folder")}Open output folder</button>
-    </div>`, true);
+  return `<div class="head"><h1 style="flex-shrink:0">${title}</h1><span class="grow sub cut">Build ${b.number} · ${Math.round(fin.seconds)}s</span>
+      <button class="btn sm" data-act="reveal" data-path="${esc(fin.log)}" title="${esc(fin.log)}">Open log</button></div>
+    <section class="sheet scroll" aria-label="Results" style="padding:8px 12px 8px 16px;gap:2px">${rows}</section>
+    ${dock(`<span class="grow"></span><button class="btn" data-act="build-more">Build more</button>
+      <button class="btn ok" data-act="open-dist">Open folder</button>`)}`;
 }
 
 //========== SIGNING KEY ==========
 
 function viewKey() {
   const k = S.data.key;
-  const status = k.status === "release"
-    ? `<div class="banner ${k.problem ? "bad" : "ok"}">${icon(k.problem ? "alert" : "check")}<span><b>Release key: ${esc(k.alias)}</b><br>
-        ${k.problem ? esc(k.problem) : `Valid until ${esc(k.validUntil || "?")}`}<br><span class="mono" style="font-size:12px">${esc(k.path)}</span>
-        ${k.fingerprint ? `<br><span class="mono" style="font-size:11px">SHA-256 ${esc(k.fingerprint)}</span>` : ""}</span></div>
-       <div style="display:flex;gap:8px"><button class="btn btn-tonal" data-act="show-secrets">${icon("copy", 18)}Copy GitHub secrets</button>
-        <button class="btn btn-text" style="color:var(--error)" data-act="remove-key">Stop using this key</button></div>`
-    : `<div class="banner warn">${icon("alert")}<span>No release key yet. APKs are signed with this computer's debug key, so they can't update apps installed from another computer or from GitHub.</span></div>`;
-  const existing = `
-    <div class="form" style="max-width:640px">
-      <div class="field"><div class="box"><label class="float" for="k-path">Keystore file (.jks, .keystore, .p12)</label>
-        <input id="k-path" class="mono" placeholder="Choose a file"><button class="btn btn-tonal" style="height:32px" data-act="pick-keystore">Browse…</button></div></div>
-      <div class="two">
-        <div class="field"><div class="box"><label class="float" for="k-store">Keystore password</label><input id="k-store" type="password"></div></div>
-        <div class="field"><div class="box"><label class="float" for="k-keypass">Key password (if different)</label><input id="k-keypass" type="password"></div></div>
-      </div>
-      <div class="field"><div class="box"><label class="float" for="k-alias-in">Key alias (empty: the first key)</label><input id="k-alias-in" class="mono"></div></div>
-      <div><button class="btn btn-lg btn-filled" data-act="key-import">${icon("check")}Use this key</button></div>
-    </div>`;
-  const create = `
-    <div class="form-cols">
-      <div class="form">
-        <div class="field"><div class="box"><label class="float" for="c-alias">Key alias</label><input id="c-alias" class="mono" value="upload"></div></div>
-        <div class="field"><div class="box"><label class="float" for="c-pass">Password (at least 6 characters)</label><input id="c-pass" type="password">
-          <button class="btn btn-tonal" style="height:32px" data-act="gen-pass">Generate</button></div><span class="help" id="c-pass-help">Write it down: you need it to restore a backup.</span></div>
-        <div class="field"><div class="box"><label class="float" for="c-pass2">Confirm password</label><input id="c-pass2" type="password"></div></div>
-        <div class="field"><div class="box"><label class="float" for="c-years">Valid for</label>
-          <select id="c-years">${[25, 27, 30, 40, 50].map((y) => `<option value="${y}" ${y === 27 ? "selected" : ""}>${y} years</option>`).join("")}</select></div></div>
-      </div>
-      <div class="form">
-        <div class="field"><div class="box"><label class="float" for="c-name">Your name or company</label><input id="c-name"></div></div>
-        <div class="two"><div class="field"><div class="box"><label class="float" for="c-org">Organization (optional)</label><input id="c-org"></div></div>
-          <div class="field" style="flex:0 0 100px"><div class="box"><label class="float" for="c-country">Country</label><input id="c-country" maxlength="2" placeholder="US"></div></div></div>
-        <div class="field"><div class="box"><label class="float" for="c-path">Save keystore to</label><input id="c-path" class="mono">
-          <button class="btn btn-tonal" style="height:32px" data-act="pick-save-keystore">Browse…</button></div></div>
-      </div>
-    </div>
-    <div style="display:flex;align-items:center;gap:14px">
-      <div class="banner warn" style="flex-grow:1">${icon("alert")}<span>Back up the keystore file and its password. If either is lost, phones must uninstall the apps before the next update.</span></div>
-      <button class="btn btn-lg btn-filled" data-act="key-create">${icon("key")}Create key</button>
-    </div>`;
-  return shell("key", `
-    <div><h1>Signing key</h1><p class="subtitle">One release key for every app, so phones accept each new APK as an update.</p></div>
-    ${status}
-    <div class="group"><button class="btn btn-tonal ${S.keyTab === "existing" ? "on" : ""}" data-act="key-tab" data-tab="existing">Use an existing keystore</button>
-      <button class="btn btn-tonal ${S.keyTab === "create" ? "on" : ""}" data-act="key-tab" data-tab="create">Create a new key</button></div>
-    ${S.keyTab === "existing" ? existing : create}`);
+  const release = k.status === "release";
+  if (release && !S.keyReplace) return viewReleaseKey(k);
+  const existing = S.keyTab === "existing";
+  const browse = (act) => `<button class="btn xs tall" data-act="${act}">Browse…</button>`;
+  const form = existing ? `<section class="sheet scroll">
+      ${note("warn", release ? `The release key ${esc(k.alias)} stays in use until you choose another one here.`
+        : "No release key yet. APKs are signed with this computer's debug key, so they can't update apps installed from another computer or from GitHub.")}
+      ${keyField("k-path", "Keystore file (.jks, .keystore, .p12)", { attrs: 'placeholder="Choose a file"', extra: browse("pick-keystore"), style: "" })}
+      <div class="line" style="gap:8px">${keyField("k-store", "Keystore password", { attrs: 'type="password"' })}${keyField("k-keypass", "Key password (if different)", { attrs: 'type="password"' })}</div>
+      ${keyField("k-alias-in", "Key alias (empty: the first key)", { style: "" })}
+    </section>` : `<section class="sheet scroll" style="gap:7px;padding:14px 16px">
+      <div class="line" style="gap:8px">${keyField("c-name", "Your name or company", { style: "flex:5 1 0" })}${keyField("c-org", "Organization (optional)", { style: "flex:5 1 0" })}${keyField("c-country", "Country", { attrs: 'maxlength="2" placeholder="ID"', style: "width:56px;flex-shrink:0" })}</div>
+      <div class="line" style="gap:8px">${keyField("c-alias", "Key alias", { attrs: 'value="upload"' })}
+        <div class="field" style="flex:1 1 0"><label for="c-years">Valid for</label>
+          <select class="in" id="c-years">${[25, 27, 30, 40, 50].map((y) => `<option value="${y}" ${y === 27 ? "selected" : ""}>${y} years</option>`).join("")}</select></div></div>
+      <div class="line" style="gap:8px;align-items:flex-end">${keyField("c-pass", "Password (6 or more)", { attrs: 'type="password" title="Write it down: you need it to restore a backup."' })}${keyField("c-pass2", "Confirm password", { attrs: 'type="password"' })}
+        <button class="btn xs tall" data-act="gen-pass">Generate</button></div>
+      ${keyField("c-path", "Save keystore to", { extra: browse("pick-save-keystore"), style: "" })}
+      ${note("warn", "Back up the keystore file and its password. If either is lost, phones must uninstall the apps before the next update.")}
+    </section>`;
+  return `<div class="head">${backButton("Back to apps")}<h1 class="grow cut">Signing key</h1>
+      ${segment("key-tab", "tab", [["existing", "Use existing"], ["create", "Create new"]], S.keyTab)}</div>
+    ${form}
+    ${dock(`<span class="grow"></span>${release ? `<button class="btn bare" data-act="key-replace">Cancel</button>` : ""}
+      ${existing ? `<button class="btn pri" data-act="key-import">Use this key</button>` : `<button class="btn pri" data-act="key-create">Create key</button>`}`, { active: "key" })}`;
+}
+
+function viewReleaseKey(k) {
+  return `<div class="head">${backButton("Back to apps")}<h1 class="grow">Signing key</h1><button class="btn sm" data-act="key-replace">Replace key</button></div>
+    <section class="sheet scroll" style="gap:16px;padding:22px">
+      <div class="line" style="gap:16px;flex-shrink:0"><span class="mark hero ${k.problem ? "bad" : "ok"}">${icon(k.problem ? "alert" : "key", 36)}</span>
+        <div class="grow"><h2>Release key: ${esc(k.alias)}</h2><p class="soft">${k.problem ? esc(k.problem) : "One key for every app, so phones accept each new APK as an update."}</p></div></div>
+      <dl class="facts wrap" style="row-gap:12px">
+        ${k.problem ? "" : `<dt>Valid until</dt><dd>${esc(k.validUntil || "?")}</dd>`}
+        <dt>File</dt><dd class="mono">${esc(k.path)}</dd>
+        ${k.fingerprint ? `<dt>SHA-256</dt><dd class="mono">${esc(k.fingerprint)}</dd>` : ""}
+      </dl>
+    </section>
+    ${dock(`<span class="grow"></span><button class="btn badtext" style="padding:0 10px" data-act="remove-key">Stop using</button>
+      <button class="btn pri" data-act="show-secrets">GitHub secrets</button>`, { active: "key" })}`;
 }
 
 async function showSecrets() {
   const s = await api("key_secrets");
   if (!s) return;
   S.secrets = s;
-  const rows = Object.entries(s).map(([k, v]) => `<div class="secret"><b style="width:160px;font-size:12px">${k}</b>
-    <span class="mono">${k.includes("PASSWORD") ? "••••••••" : esc(v.slice(0, 60))}</span>
-    <button class="btn btn-tonal" style="height:30px" data-act="copy-secret" data-name="${k}">${icon("copy", 16)}Copy</button></div>`).join("");
-  dialog(`<h2>GitHub secrets</h2>
-    <p class="muted" style="margin:0">Add these in your repository under Settings, Secrets and variables, Actions, so builds on GitHub use the same key.</p>
-    ${rows}<div class="actions"><button class="btn btn-filled" data-act="close-dialog">Done</button></div>`);
+  const rows = Object.entries(s).map(([k, v]) => `<div class="row well" style="padding:0 6px 0 14px;border-radius:14px"><b class="mono" style="flex-shrink:0;font-weight:600">${k}</b>
+    <span class="grow soft mono cut" style="text-align:right">${k.includes("PASSWORD") ? "••••••••" : esc(v.slice(0, 60))}</span>
+    <button class="btn xs" style="background:var(--sheet)" data-act="copy-secret" data-name="${k}">Copy</button></div>`).join("");
+  dialog("GitHub secrets", `<div><h2>GitHub secrets</h2>
+    <p class="soft">Add these in your repository under Settings, Secrets and variables, Actions, so builds on GitHub use the same key.</p></div>
+    <div class="body scroll" style="gap:6px">${rows}</div><div class="actions"><button class="btn pri" data-act="close-dialog">Done</button></div>`);
 }
 
 //========== SETTINGS ==========
 
 function viewSettings() {
   const theme = S.data.settings.theme || "system";
-  const opt = (v, label) => `<button class="btn btn-tonal ${theme === v ? "on" : ""}" data-act="theme" data-theme="${v}">${label}</button>`;
   const { env } = S.data;
-  const method = (v, label) => `<button class="btn btn-tonal ${env.mode === v ? "on" : ""}" data-act="build-mode" data-mode="${v}" ${v === "fast" && !env.fastAvailable ? "disabled" : ""}>${label}</button>`;
-  return shell("settings", `
-    <div><h1>Settings</h1></div>
-    <span class="label">Theme</span>
-    <div class="group">${opt("system", "System")}${opt("light", "Light")}${opt("dark", "Dark")}</div>
-    <span class="label" style="margin-top:12px">Build method</span>
-    <div class="group">${method("fast", "Fast")}${method("full", "Full")}</div>
-    <p class="muted" style="margin:0;font-size:13px">${env.fastAvailable
-      ? "Fast fills in a ready-made app and takes a few seconds. Full compiles the code in the app folder with Gradle: pick it when you changed that code. It needs the Android SDK."
-      : "Fast builds need the template. Make it with: python tool/build_apk.py --update-template"}</p>
-    <span class="label" style="margin-top:12px">Workspace</span>
-    <div class="row" style="border-radius:24px"><span style="flex-grow:1;display:flex;flex-direction:column">
-      <b>Project folder</b><span class="mono muted" style="font-size:12px">${esc(S.data.workspace)}</span></span>
-      <button class="btn btn-tonal" data-act="reveal" data-path="${esc(S.data.workspace)}">${icon("folder", 18)}Open</button></div>
-    <span class="label" style="margin-top:12px">Tools</span>
-    <div class="row" style="border-radius:24px"><span style="flex-grow:1;display:flex;flex-direction:column">
-      <b>${esc(S.data.env.java || "Java not found")}</b><span class="mono muted" style="font-size:12px">${esc(S.data.env.sdk || "Android SDK not found")}</span></span>
-      <button class="btn btn-tonal" data-act="nav" data-view="setup">Setup</button></div>
-    <p class="muted" style="margin-top:auto">WebView APK Builder ${esc(S.data.version)}</p>`);
+  const help = !env.fastAvailable ? "Fast builds need the template. Make it with: python tool/build_apk.py --update-template"
+    : env.mode === "fast" ? "Fills in a ready-made app and takes a few seconds. Pick Full when you changed the code in the app folder."
+    : "Compiles the code in the app folder with Gradle: pick it when you changed that code. It needs the Android SDK.";
+  const tools = env.mode === "full" ? env.sdk || "Android SDK not found" : "Tools for building";
+  const row = (title, sub, button) => `<div class="row"><span class="grow col"><b class="cut">${esc(title)}</b><span class="soft small cut" title="${esc(sub)}">${esc(sub)}</span></span>${button}</div>`;
+  return `<div class="head">${backButton("Back to apps")}<h1 class="grow">Settings</h1></div>
+    <section class="sheet scroll" style="gap:8px;padding:14px 20px">
+      <div class="row"><b class="grow">Theme</b>${segment("theme", "theme", [["system", "System"], ["light", "Light"], ["dark", "Dark"]], theme)}</div>
+      <div class="row"><b class="grow">Build method</b>${segment("build-mode", "mode", [["fast", "Fast", !env.fastAvailable], ["full", "Full"]], env.mode)}</div>
+      <p class="soft small" style="padding-bottom:6px;flex-shrink:0">${help}</p>
+      ${row("Project folder", S.data.workspace, `<button class="btn sm" data-act="reveal" data-path="${esc(S.data.workspace)}">Open</button>`)}
+      ${row(env.java || "Java not found", tools, `<button class="btn sm" data-act="nav" data-view="setup">Setup</button>`)}
+    </section>
+    ${dock(`<span class="grow soft small cut" style="text-align:right;padding-right:10px">WebView APK Builder ${esc(S.data.version)}</span>`, { active: "settings" })}`;
 }
 
 //========== DIALOGS ==========
 
-function dialog(html) {
-  $("#dialog-root").innerHTML = `<div class="scrim" data-act="scrim"><div class="dialog" role="dialog">${html}</div></div>`;
+function dialog(label, html) {
+  $("#dialog-root").innerHTML = `<div class="scrim" data-act="scrim"><div class="up" role="dialog" aria-modal="true" aria-label="${esc(label)}">${html}</div></div>`;
 }
 function closeDialog() { $("#dialog-root").innerHTML = ""; }
 
 function askDelete() {
   const e = S.edit;
-  dialog(`
-    <span class="dot" style="width:56px;height:56px;border-radius:20px 20px 20px 6px;background:var(--error-container);color:var(--on-error-container)">${icon("trash", 28)}</span>
-    <div><h2>Delete ${esc(e.original.appName)}?</h2>
-    <p class="muted" style="margin:6px 0 0">The folder goes to the Recycle Bin, so you can restore it. Phones that already have the app keep it.</p></div>
+  dialog("Delete app", `
+    <div class="line" style="gap:14px"><span class="mark" style="width:48px;height:48px;border-radius:16px;background:var(--bad-bg);color:var(--bad-ink)">${icon("trash", 24)}</span>
+      <div class="grow"><h2>Delete ${esc(e.original.appName)}?</h2>
+      <p class="soft">The folder goes to the Recycle Bin, so you can restore it. Phones that already have the app keep it.</p></div></div>
     <label class="check"><input type="checkbox" id="del-apks">Also delete its APKs in the output folder</label>
-    <div class="field"><div class="box"><label class="float" for="del-confirm">Type ${esc(e.old)} to confirm</label><input id="del-confirm" class="mono" data-bind="del-confirm"></div></div>
-    <div class="actions"><button class="btn btn-text" data-act="close-dialog">Cancel</button>
-      <button class="btn btn-danger" id="del-btn" data-act="delete" disabled>${icon("trash", 18)}Delete app</button></div>`);
+    <div class="field"><label for="del-confirm">Type ${esc(e.old)} to confirm</label><input class="in" id="del-confirm" data-bind="del-confirm" autocomplete="off" spellcheck="false"></div>
+    <div class="actions"><button class="btn bare" data-act="close-dialog">Cancel</button>
+      <button class="btn bad" id="del-btn" data-act="delete" disabled>Delete app</button></div>`);
 }
 
 //========== ACTIONS ==========
 
 const actions = {
-  nav: (el) => { S.view = el.dataset.view; if (S.view === "apps") S.edit = null; render(); },
+  nav: (el) => { S.view = el.dataset.view; S.editing = false; S.keyReplace = false; if (S.view === "apps") S.edit = null; render(); },
   "open-dist": () => api("open_dist"),
   reveal: (el) => api("open_path", el.dataset.path),
-  toggle: (el, ev) => {
-    if (ev.target.closest('[data-act="edit"]')) return;
+  toggle: (el) => {
     const f = el.dataset.folder;
     S.selected.has(f) ? S.selected.delete(f) : S.selected.add(f);
     render();
   },
-  edit: (el, ev) => { ev.stopPropagation(); startEdit(el.dataset.folder); },
+  "edit-mode": () => { S.editing = !S.editing; S.query = ""; render(); },
+  edit: (el) => startEdit(el.dataset.folder),
+  json: () => { S.edit.json = !S.edit.json; render(); },
+  details: () => { S.build.details = !S.build.details; render(); },
   add: () => startEdit(null),
   "select-all": () => { S.data.apps.forEach((a) => S.selected.add(a.folder)); render(); },
   clear: () => { S.selected.clear(); render(); },
@@ -612,7 +739,7 @@ const actions = {
   "start-build": () => startBuild(),
   "cancel-build": () => api("cancel_build"),
   "build-more": () => { S.build = null; S.view = "apps"; reload(); },
-  retry: (el) => { S.selected = new Set([el.dataset.folder]); S.build = null; S.view = "apps"; showPlan(); },
+  retry: (el) => { S.selected = new Set([el.dataset.folder]); S.build = null; S.view = "apps"; render(); showPlan(); },
   "close-dialog": () => closeDialog(),
   scrim: (el, ev) => { if (ev.target === el) closeDialog(); },
   "check-env": async () => { S.setup = null; await reload(); },
@@ -620,11 +747,16 @@ const actions = {
   swatch: (el) => { S.edit.form.iconBackground = el.dataset.color; render(); },
   bump: (el) => { S.edit.form.versionName = el.dataset.version; render(); },
   "unlock-id": () => { S.edit.appIdLocked = false; render(); },
-  "pick-icon": async () => { const r = await api("pick_icon"); if (r) { S.edit.icon = r; updateEdit(); } },
+  "pick-icon": async () => { const r = await api("pick_icon"); if (r) { S.edit.icon = r; S.edit.form.iconText = null; updateEdit(); } },
+  "change-icon": () => actions[S.edit.form.iconText ? "text-icon" : "pick-icon"](),
+  "text-icon": () => openTextIcon(),
+  "text-toggle": (el) => { S.edit.text[el.dataset.key] = !S.edit.text[el.dataset.key]; updateTextIcon(); },
+  "text-color": (el) => textIconInput(el.dataset.key, el.dataset.color),
+  "use-text-icon": () => useTextIcon(),
   save: async () => {
     const e = S.edit;
-    const err = await api("save_app", e.form, e.old, e.icon?.path || null);
-    if (err) { $("#edit-error").innerHTML = `<div class="banner bad">${icon("alert")}<span>${esc(err)}</span></div>`; return; }
+    const err = await api("save_app", e.form, e.old, e.icon?.path || null, e.icon && !e.icon.path ? e.icon.dataUrl : null);
+    if (err) { $("#edit-error").innerHTML = note("bad", esc(err)); return; }
     snackbar(`${e.form.appName} saved`);
     S.view = "apps"; S.edit = null; reload();
   },
@@ -637,6 +769,7 @@ const actions = {
     snackbar(`${e.original.appName} moved to the Recycle Bin`);
     S.view = "apps"; S.edit = null; reload();
   },
+  "key-replace": () => { S.keyReplace = !S.keyReplace; render(); },
   "key-tab": (el) => { S.keyTab = el.dataset.tab; render(); },
   "pick-keystore": async () => { const p = await api("pick_keystore"); if (p) $("#k-path").value = p; },
   "pick-save-keystore": async () => { const p = await api("pick_save_keystore"); if (p) $("#c-path").value = p; },
@@ -653,6 +786,7 @@ const actions = {
     if (!path) return snackbar("Choose a keystore file first.");
     const err = await api("key_import", { path, storePassword: $("#k-store").value, keyPassword: $("#k-keypass").value, alias: $("#k-alias-in").value });
     if (err) return snackbar(err);
+    S.keyReplace = false;
     snackbar("The key is now used for every build."); reload();
   },
   "key-create": async () => {
@@ -663,6 +797,7 @@ const actions = {
     if (o.password !== $("#c-pass2").value) return snackbar("The two passwords are not the same.");
     const err = await api("key_create", o);
     if (err) return snackbar(err);
+    S.keyReplace = false;
     snackbar("Key created. Back up the keystore file now."); reload();
   },
   "remove-key": async () => { await api("key_remove"); reload(); },
@@ -678,7 +813,9 @@ const actions = {
 
 document.addEventListener("click", (ev) => {
   const el = ev.target.closest("[data-act]");
-  if (el && actions[el.dataset.act] && !el.disabled) actions[el.dataset.act](el, ev);
+  if (!el || !actions[el.dataset.act] || el.disabled) return;
+  $("#snackbar").classList.remove("show"); // an old message must not cover the next screen
+  actions[el.dataset.act](el, ev);
 });
 
 document.addEventListener("input", (ev) => {
@@ -687,6 +824,7 @@ document.addEventListener("input", (ev) => {
   if (bind === "search") { S.query = ev.target.value; const pos = ev.target.selectionStart; render(); const s = $("#search"); s.focus(); s.setSelectionRange(pos, pos); return; }
   if (bind === "number") { S.number = ev.target.value.replace(/\D/g, ""); return; }
   if (bind === "del-confirm") { $("#del-btn").disabled = ev.target.value.trim() !== S.edit.old; return; }
+  if (bind.startsWith("t-")) { textIconInput(bind.slice(2), ev.target.value); return; }
   if (S.view === "edit") {
     const f = S.edit.form;
     if (bind === "pullToRefresh") f.pullToRefresh = ev.target.checked;
@@ -706,7 +844,7 @@ window.onBackendEvent = (event, data) => {
       if (!app) return;
       Object.assign(app, data);
       if (data.name) app.name_apk = data.name;
-      app.name = S.data.apps.find((a) => a.folder === app.folder)?.appName || app.folder;
+      app.name = labelOf(appOf(app.folder));
       render();
       break;
     case "build:step":
