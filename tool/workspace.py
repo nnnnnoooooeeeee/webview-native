@@ -5,8 +5,8 @@ On first start it unpacks it to Documents/WebView APK Builder, the workspace
 where apps/, dist/ and the signing key live. A newer EXE refreshes the build
 files there but never touches apps/, dist/, tools/ or key.properties.
 
-It also installs Java (Eclipse Temurin 17) and the Android SDK command-line
-tools into <workspace>/tools when the computer has neither.
+It also installs Java (Eclipse Temurin 17) and, for full builds, the Android SDK
+command-line tools into <workspace>/tools when the computer has neither.
 """
 
 import json
@@ -25,7 +25,7 @@ from pathlib import Path
 
 # Paths inside template.zip that belong to the builder and may be replaced by a
 # newer version. Everything else (apps/, dist/, tools/, key files) is the user's.
-MANAGED = ("app/", "gradle/", "gradlew", "gradlew.bat", "build.gradle.kts",
+MANAGED = ("app/", "template/", "gradle/", "gradlew", "gradlew.bat", "build.gradle.kts",
            "settings.gradle.kts", "gradle.properties", ".gitattributes", "tool/")
 VERSION_FILE = ".builder-template"
 

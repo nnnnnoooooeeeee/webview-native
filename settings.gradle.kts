@@ -21,3 +21,5 @@ rootProject.name = "webview-apk-builder"
 //          project without it, so it only needs the WebView app's dependencies.
 include(":app")
 if (file("builder").isDirectory) include(":builder")
+// packer/  the desktop app's fast builder (a JAR), made from builder/ code.
+if (file("packer").isDirectory && file("builder").isDirectory) include(":packer")

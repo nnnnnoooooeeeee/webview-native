@@ -30,15 +30,15 @@ Download the desktop and phone apps from the **[Releases](../../releases)** page
    [Releases](../../releases) and double-click it.
 2. **First start only:** the app creates a folder at
    `Documents\WebView APK Builder` to keep your apps, builds and signing key.
-   If Java or the Android SDK is missing, click **Install for me**. This
-   downloads about 1 GB, one time only.
+   If Java is missing, click **Install for me**. This downloads about 190 MB,
+   one time only.
 3. Click **Add app**, then enter:
    - **Name**: what shows below the icon, e.g. `My Shop`
    - **Website**: e.g. `https://myshop.com`
    - **Icon**: a square PNG image (1024 × 1024 looks best)
 4. Tick the apps you want and click **Build**.
-5. Check the summary and confirm. When the build finishes, click
-   **Open folder** to find your APK.
+5. Check the summary and confirm. A build takes a few seconds per app. When it
+   finishes, click **Open folder** to find your APK.
 
 | Choose the apps to build | Add an app |
 |---|---|
@@ -48,6 +48,12 @@ Download the desktop and phone apps from the **[Releases](../../releases)** page
 
 To change an app later, click its pencil button. You can also delete an app
 from the edit screen. It goes to the Recycle Bin, so you can get it back.
+
+**Fast or Full?** Under **Settings**, *Build method* is set to **Fast**: the app
+fills your name, website and icon into a ready-made app, like the phone app
+does. Choose **Full** only if you changed the code in the `app` folder. It
+compiles everything again (about a minute per app) and also needs the Android
+SDK, which the app can install for you (about 1 GB in total).
 
 > **Windows warning?** Windows SmartScreen may say the app is unrecognised.
 > Click **More info**, then **Run anyway**.
@@ -171,8 +177,8 @@ own network).
 
 **The build fails on my PC**
 Click **Open log** at the end of the build to see what went wrong. The full
-log is also saved in `dist/logs/`. Make sure you have about 1 GB of free disk
-space.
+log is also saved in `dist/logs/`. With the **Full** build method, make sure you
+have about 2 GB of free disk space.
 
 **Android blocks installing the APK**
 Allow **Install unknown apps** for the app you're opening the APK with

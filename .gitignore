@@ -31,6 +31,8 @@ __pycache__/
 /tool/dist/
 *.spec.bak
 /template.zip
+# Template APK and packer JAR for fast builds (python tool/build_apk.py --update-template)
+/template/
 
 # Desktop window settings in the workspace
 /.builder-settings.json

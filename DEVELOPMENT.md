@@ -15,6 +15,8 @@ app/                       <- the WebView app every APK is built from (Kotlin, n
   build.gradle.kts         <- reads apps/<folder>/, generates icons and assets/webview.json
   template/icon.png        <- placeholder icon of the template APK
 builder/                   <- the Android builder app (Kotlin, Jetpack Compose)
+packer/                    <- packer.jar, the desktop app's fast builder (Kotlin, shares code with builder/)
+template/                  <- packer.jar + template APK for fast builds (generated, not in git)
 tool/
   gui.py                   <- the desktop window (pywebview); screens in tool/web/
   build_apk.py             <- terminal builder, also used by the window
@@ -26,19 +28,44 @@ build-apk.bat              <- Windows launcher: opens the window
   release.yml              <- builds the EXE and the builder APK, publishes a release
 ```
 
-Building never changes files in the repository: Gradle reads `apps/<folder>/`
-at build time (`-PappFolder=<folder>`) and writes everything it generates
+Building never changes files in the repository: both build methods only read
+`apps/<folder>/`. Gradle (`-PappFolder=<folder>`) writes everything it generates
 under `app/build/`.
+
+## Fast and full builds
+
+The desktop window and the terminal builder have two build methods:
+
+| | Fast (default) | Full |
+|---|---|---|
+| How | `packer.jar` fills in the ready-made APK in `template/` | Gradle compiles `app/` |
+| Time per app | about 2 seconds | 10 seconds to 2 minutes |
+| Needs | Java 17+ | Java 17+ and the Android SDK |
+| Changes in `app/` | only after `--update-template` | always included |
+
+Both sign with the same key (`key.properties`, else the computer's debug key),
+so an APK from one method installs as an update over one from the other.
+
+Make the template once after cloning, and again after changing `app/` or
+`packer/`:
+
+```bash
+python tool/build_apk.py --update-template
+```
+
+Without `template/` every build is a full build. `template/source.sha256` is a
+hash of the code the template was made from: when `app/` no longer matches it,
+fast builds show a warning.
 
 ## Requirements for computer builds
 
 - Java 17 or newer: a JDK on `PATH`/`JAVA_HOME`, Android Studio's bundled
   Java, or `tools/jdk` (the desktop window's **Install for me** puts Eclipse
   Temurin 17 there)
-- The Android SDK: found automatically and written to `local.properties`
+- For full builds and `--update-template`, the Android SDK: found automatically and written to `local.properties`
   (or installed into `tools/` by the window)
 - Python 3 for the window and the terminal builder
-- About 1 GB of disk space for the Gradle caches
+- For full builds, about 2 GB of disk space for the Gradle caches
 
 ## Desktop window from source
 
@@ -56,6 +83,7 @@ Set `WEBVIEW_BUILDER_DEBUG=1` to open the window with developer tools.
 python tool/build_apk.py                        # menu: arrows + space to pick apps
 python tool/build_apk.py google my-shop         # these apps, no questions
 python tool/build_apk.py all --build-number 12  # every app with build number 12
+python tool/build_apk.py google --full          # compile with Gradle
 ```
 
 `build-apk.bat google` does the same on Windows.
@@ -63,7 +91,7 @@ python tool/build_apk.py all --build-number 12  # every app with build number 12
 Output (both window and terminal):
 
 - APKs: `dist/<folder>-v<version>-build<number>.apk`
-- Full Gradle log: `dist/logs/build-<timestamp>.log`
+- Full build log: `dist/logs/build-<timestamp>.log`
 - Last used build number: `dist/.last_build_number`
 
 ## Gradle directly
@@ -120,7 +148,7 @@ Workflow: [.github/workflows/build-apk.yml](.github/workflows/build-apk.yml).
 Each app builds in parallel; the APKs are uploaded as workflow artifacts and
 published as GitHub Releases tagged `<folder>-v<version>-build<number>`.
 
-## How the phone builder works
+## How the phone builder and fast builds work
 
 The builder app contains the WebView app pre-built with placeholder values
 (the `template` build type of `app/`). For each app it rewrites the package
@@ -129,6 +157,11 @@ name, app name and version in the binary `AndroidManifest.xml`, replaces
 the result with APK Signature Scheme v2 and v3 using
 [apksig](https://android.googlesource.com/platform/tools/apksig). The code
 inside is identical to a computer build of the same version.
+
+The desktop app's `packer.jar` does the same: `packer/` compiles the phone
+builder's `ApkWriter`, `ManifestPatcher` and `SelfSignedCertificate` in, and
+adds what differs on a computer (`config.json`, `key.properties`, and icons
+drawn with the same code as `app/build.gradle.kts`).
 
 ## Generated app details
 
@@ -151,6 +184,7 @@ inside is identical to a computer build of the same version.
 ./gradlew assembleRelease                 # WebView app for appFolder in gradle.properties
 ./gradlew :builder:assembleDebug          # Android builder app (also builds the template APK)
 ./gradlew :builder:testDebugUnitTest      # manifest patching, signing and JKS import tests
+./gradlew :packer:test                    # fast builds: APK, icons, settings and signing keys
 python tool/gui.py                        # desktop window from source
 python tool/build_exe.py 1.2.0            # EXE into tool/dist (run on Windows for a Windows EXE)
 ```
@@ -168,7 +202,8 @@ Notes:
 Push a tag like `v1.2.0` (or run *Actions* -> *Release* -> *Run workflow* with
 the version). [release.yml](.github/workflows/release.yml) then:
 
-1. runs the builder app's tests and builds its APK (signed with the GitHub
-   secrets when they are set),
-2. builds the Windows EXE with PyInstaller on a Windows runner,
+1. runs the tests and builds the builder app's APK (signed with the GitHub
+   secrets when they are set) and the desktop template,
+2. builds the Windows EXE with that template, using PyInstaller on a Windows
+   runner,
 3. publishes both files as the GitHub Release `v1.2.0`.

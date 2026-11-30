@@ -4,8 +4,11 @@
   python tool/build_exe.py 1.2.0
 
 Result: tool/dist/WebView APK Builder.exe. It carries the project (app/,
-gradle/, apps/...) as template.zip and unpacks it to Documents/WebView APK
-Builder on first start (see tool/workspace.py).
+template/, gradle/, apps/...) as template.zip and unpacks it to Documents/
+WebView APK Builder on first start (see tool/workspace.py).
+
+template/ (for fast builds) is made first when it is missing or older than
+app/; that needs Java and the Android SDK.
 """
 
 import shutil
@@ -14,14 +17,16 @@ import sys
 import zipfile
 from pathlib import Path
 
+import build_apk as core
+
 ROOT = Path(__file__).resolve().parent.parent
 TOOL = ROOT / "tool"
 BUILD = TOOL / "build"
 
 #========== TEMPLATE ZIP ==========
 # What a user's workspace needs to build WebView apps. The Android builder app
-# (builder/) and repository files are left out.
-INCLUDE = ["app", "apps", "gradle", "gradlew", "gradlew.bat", "build.gradle.kts",
+# (builder/), the packer's source (packer/) and repository files are left out.
+INCLUDE = ["app", "template", "apps", "gradle", "gradlew", "gradlew.bat", "build.gradle.kts",
            "settings.gradle.kts", "gradle.properties", ".gitattributes", "tool/build_apk.py"]
 SKIP_PARTS = {"build", ".gradle", ".kotlin", "__pycache__"}
 
@@ -54,6 +59,9 @@ def main():
     version = sys.argv[1] if len(sys.argv) > 1 else "1.0.0"
     shutil.rmtree(BUILD, ignore_errors=True)
     BUILD.mkdir(parents=True)
+    if not core.has_template() or core.template_outdated():
+        if error := core.update_template():
+            sys.exit(error)
     make_template(BUILD / "template.zip")
     (BUILD / "version.txt").write_text(version)
     sep = ";" if sys.platform == "win32" else ":"  # PyInstaller's --add-data separator

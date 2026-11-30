@@ -163,6 +163,7 @@ async function reload() {
 
 function viewSetup() {
   const env = S.data.env;
+  const full = env.mode === "full";
   const row = (ok, title, detail, first, last) => `<div class="row" style="${first ? "border-radius:24px 24px 6px 6px" : last ? "border-radius:6px 6px 24px 24px" : ""}">
       <span class="dot ${ok ? "ok" : "bad"}">${icon(ok ? "check" : "x")}</span>
       <span style="flex-grow:1;display:flex;flex-direction:column"><b>${title}</b><span class="muted" style="font-size:12px">${esc(detail)}</span></span></div>`;
@@ -172,12 +173,13 @@ function viewSetup() {
       <div style="display:flex;align-items:center;gap:20px">
         <span class="dot" style="width:80px;height:80px;border-radius:28px 28px 28px 8px;background:var(--warning-container);color:var(--on-warning-container)">${icon("alert", 38)}</span>
         <div><h1 style="font-size:36px">${env.ok ? "All set" : "A few tools are missing"}</h1>
-        <p class="subtitle">Building needs Java 17+ and the Android SDK. The builder can install both for you (about 1 GB, once).</p></div>
+        <p class="subtitle">${full ? "Full builds need Java 17+ and the Android SDK. The builder can install both for you (about 1 GB, once)."
+          : "Building needs Java 17+. The builder can install it for you (about 190 MB, once)."}</p></div>
       </div>
       <div class="list">
         ${row(true, "Python", "Found: " + env.python, true, false)}
-        ${row(!!env.java, "Java 17 or newer", env.java || "Not found in tools, JAVA_HOME, PATH or Android Studio", false, false)}
-        ${row(!!env.sdk, "Android SDK", env.sdk || "Not found in tools, local.properties, ANDROID_HOME or Android Studio", false, true)}
+        ${row(!!env.java, "Java 17 or newer", env.java || "Not found in tools, JAVA_HOME, PATH or Android Studio", false, !full)}
+        ${!full ? "" : row(!!env.sdk, "Android SDK", env.sdk || "Not found in tools, local.properties, ANDROID_HOME or Android Studio", false, true)}
       </div>
       ${s ? `<div style="display:flex;flex-direction:column;gap:8px">
           <span>${esc(s.error ? "Setup failed: " + s.error : s.label || "Starting…")}</span>
@@ -214,7 +216,7 @@ function viewApps() {
       <div style="flex-grow:1"><h1>Build APKs</h1><p class="subtitle">Choose the apps to build. Each one becomes a release APK in the output folder.</p></div>
       <div class="chips">
         <span class="chip ok">${icon("check", 18)}${esc((d.env.java || "").split(" (")[0])}</span>
-        <span class="chip ok">${icon("check", 18)}Android SDK</span>
+        <span class="chip ok">${icon("check", 18)}${d.env.mode === "fast" ? "Fast build" : "Full build"}</span>
         ${key}
       </div>
     </div>
@@ -362,14 +364,15 @@ async function showPlan() {
   const warns = plan.warnings.map((w) => `<div class="banner warn">${icon("alert")}<span>${esc(w)}</span></div>`).join("");
   dialog(`
     <div style="display:flex;align-items:center;gap:16px">${cookie("var(--primary-container)", 52, `<span style="color:var(--on-primary-container)">${icon("play", 22)}</span>`)}
-      <div><h2>Start the build?</h2><p class="subtitle" style="margin:0">${folders.length} app${folders.length > 1 ? "s" : ""}, about a minute each.</p></div></div>
+      <div><h2>Start the build?</h2><p class="subtitle" style="margin:0">${folders.length} app${folders.length > 1 ? "s" : ""}, ${plan.mode === "fast" ? "a few seconds" : "about a minute"} each.</p></div></div>
     <div class="chips">${chips}</div>
     <dl class="facts">
       <dt>Build number</dt><dd><b>${number}</b></dd>
       <dt>Output</dt><dd class="mono">${esc(plan.output)}</dd>
       <dt>Signing</dt><dd>${esc(plan.signing)}</dd>
+      <dt>Method</dt><dd>${plan.mode === "fast" ? "Fast (ready-made template)" : "Full (Gradle)"}</dd>
       <dt>Java</dt><dd>${esc(plan.java)}</dd>
-      <dt>SDK</dt><dd class="mono">${esc(plan.sdk)}</dd>
+      ${plan.mode === "full" ? `<dt>SDK</dt><dd class="mono">${esc(plan.sdk)}</dd>` : ""}
     </dl>
     ${warns}
     <div class="actions"><button class="btn btn-text" data-act="close-dialog">Cancel</button>
@@ -382,6 +385,7 @@ function startBuild() {
   const number = parseInt(S.number, 10);
   S.build = {
     number,
+    steps: S.data.env.steps,
     started: Date.now(),
     apps: folders.map((f) => ({ folder: f, name: S.data.apps.find((a) => a.folder === f)?.appName || f, status: "waiting", steps: [], line: "" })),
     finished: null,
@@ -391,18 +395,16 @@ function startBuild() {
   api("start_build", folders, number);
 }
 
-const STEP_NAMES = ["Generating launcher icons", "Compiling Kotlin", "Shrinking with R8", "Packaging APK"];
-
 function viewBuild() {
   const b = S.build;
   if (!b) return viewApps();
   if (b.finished) return viewResults();
   const done = b.apps.filter((a) => !["waiting", "running"].includes(a.status)).length;
   const cur = b.apps.find((a) => a.status === "running");
-  // Overall: finished apps plus the share of Gradle steps seen in the current one.
-  const share = cur ? cur.steps.length / (STEP_NAMES.length + 1) : 0;
+  // Overall: finished apps plus the share of build steps seen in the current one.
+  const share = cur ? cur.steps.length / (b.steps.length + 1) : 0;
   const percent = ((done + share) / b.apps.length) * 100;
-  const steps = cur ? STEP_NAMES.map((s, i) => {
+  const steps = cur ? b.steps.map((s, i) => {
     const seen = cur.steps.includes(s);
     const now = seen && i === cur.steps.length - 1;
     const mark = seen && !now ? `<span class="dot ok" style="width:24px;height:24px">${icon("check", 14)}</span>`
@@ -549,10 +551,17 @@ async function showSecrets() {
 function viewSettings() {
   const theme = S.data.settings.theme || "system";
   const opt = (v, label) => `<button class="btn btn-tonal ${theme === v ? "on" : ""}" data-act="theme" data-theme="${v}">${label}</button>`;
+  const { env } = S.data;
+  const method = (v, label) => `<button class="btn btn-tonal ${env.mode === v ? "on" : ""}" data-act="build-mode" data-mode="${v}" ${v === "fast" && !env.fastAvailable ? "disabled" : ""}>${label}</button>`;
   return shell("settings", `
     <div><h1>Settings</h1></div>
     <span class="label">Theme</span>
     <div class="group">${opt("system", "System")}${opt("light", "Light")}${opt("dark", "Dark")}</div>
+    <span class="label" style="margin-top:12px">Build method</span>
+    <div class="group">${method("fast", "Fast")}${method("full", "Full")}</div>
+    <p class="muted" style="margin:0;font-size:13px">${env.fastAvailable
+      ? "Fast fills in a ready-made app and takes a few seconds. Full compiles the code in the app folder with Gradle: pick it when you changed that code. It needs the Android SDK."
+      : "Fast builds need the template. Make it with: python tool/build_apk.py --update-template"}</p>
     <span class="label" style="margin-top:12px">Workspace</span>
     <div class="row" style="border-radius:24px"><span style="flex-grow:1;display:flex;flex-direction:column">
       <b>Project folder</b><span class="mono muted" style="font-size:12px">${esc(S.data.workspace)}</span></span>
@@ -659,6 +668,11 @@ const actions = {
   "remove-key": async () => { await api("key_remove"); reload(); },
   "show-secrets": () => showSecrets(),
   "copy-secret": async (el) => { await navigator.clipboard.writeText(S.secrets[el.dataset.name]); snackbar(`${el.dataset.name} copied`); },
+  "build-mode": async (el) => {
+    await api("set_setting", "buildMode", el.dataset.mode);
+    await reload();
+    if (!S.data.env.ok) { S.view = "setup"; S.setup = null; render(); }
+  },
   theme: async (el) => { S.data.settings.theme = el.dataset.theme; await api("set_setting", "theme", el.dataset.theme); render(); },
 };
 

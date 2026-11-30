@@ -1,8 +1,8 @@
 """WebView APK Builder: the desktop window.
 
 Opens a native window (pywebview: Edge WebView2 on Windows, WebKit on macOS
-and Linux) with the screens in tool/web/, and runs the same Gradle builds as
-the terminal version (tool/build_apk.py), which it imports as `core`.
+and Linux) with the screens in tool/web/, and runs the same builds as the
+terminal version (tool/build_apk.py), which it imports as `core`.
 
 Run it with build-apk.bat, `python tool/gui.py`, or the packaged EXE.
 Needs: pip install pywebview
@@ -153,12 +153,21 @@ class Api:
     def check_env(self):
         self._java = core.find_java()
         self._sdk = core.find_android_sdk()
+        mode = self._mode()
         return {
             "python": sys.version.split()[0],
             "java": self._java,
             "sdk": str(self._sdk) if self._sdk else None,
-            "ok": bool(self._java and self._sdk),
+            # Only full builds (Gradle) need the Android SDK.
+            "ok": bool(self._java and (self._sdk or mode == core.FAST)),
+            "mode": mode,
+            "fastAvailable": core.has_template(),
+            "steps": core.STEPS[mode],
         }
+
+    def _mode(self):
+        """Build method: the one picked in Settings (fast by default), if it is possible."""
+        return core.effective_mode(workspace.load_settings(core.ROOT).get("buildMode"))
 
     def set_setting(self, name, value):
         settings = workspace.load_settings(core.ROOT)
@@ -168,7 +177,7 @@ class Api:
     #========== SETUP ==========
 
     def install_tools(self):
-        """Downloads Java and/or the Android SDK in the background (events: setup:*)."""
+        """Downloads Java and, for full builds, the Android SDK in the background (events: setup:*)."""
         def run():
             def progress(label, percent):
                 self._emit("setup:progress", {"label": label, "percent": percent})
@@ -179,7 +188,7 @@ class Api:
                     java_home = workspace.install_java(core.TOOLS_DIR, progress)
                 elif not java_home.is_dir() and core.JAVA_EXE:
                     java_home = Path(core.JAVA_EXE).resolve().parent.parent
-                if not core.find_android_sdk():
+                if self._mode() == core.FULL and not core.find_android_sdk():
                     sdk = workspace.install_android_sdk(core.TOOLS_DIR, java_home, progress)
                     core.LOCAL_PROPERTIES.write_text(f"sdk.dir={sdk.as_posix()}\n", encoding="utf-8")
                 self._emit("setup:done", self.check_env())
@@ -256,12 +265,14 @@ class Api:
         """Facts and warnings for the confirm dialog."""
         results = [core.Result(f, core.read_config(f).get("appName", f), core.read_config(f).get("versionName", "1.0.0"))
                    for f in folders]
+        mode = self._mode()
         return {
+            "mode": mode,
             "signing": "Release key (key.properties)" if core.KEY_PROPERTIES.is_file() else "Debug key of this computer",
             "java": self._java,
             "sdk": str(self._sdk) if self._sdk else None,
             "output": str(core.DIST_DIR),
-            "warnings": core.plan_warnings(results, int(number), core.last_build_number()),
+            "warnings": core.plan_warnings(results, int(number), core.last_build_number(), mode),
         }
 
     def start_build(self, folders, number):
@@ -281,34 +292,38 @@ class Api:
         log_path = core.LOG_DIR / f"build-{time.strftime('%Y%m%d-%H%M%S')}.log"
         started = time.time()
         ok = 0
+        mode = self._mode()
         try:
             with open(log_path, "w", encoding="utf-8", newline="") as log:
-                log.write(f"{core.APP_TITLE} {VERSION}, build {number}, {time.strftime('%Y-%m-%d %H:%M:%S')}\n\n")
+                log.write(f"{core.APP_TITLE} {VERSION}, build {number}, {mode}, {time.strftime('%Y-%m-%d %H:%M:%S')}\n\n")
                 for folder in folders:
                     if self._cancel.is_set():
                         self._emit("build:app", {"folder": folder, "status": "cancelled"})
                         continue
-                    if self._build_one(folder, number, log):
+                    if self._build_one(folder, number, log, mode):
                         ok += 1
             if ok:
                 core.DIST_DIR.mkdir(exist_ok=True)
                 core.BUILD_NUMBER_FILE.write_text(str(number))
         finally:
+            core.remove_leftovers()
             self._building = False
             self._emit("build:finished", {"ok": ok, "total": len(folders), "seconds": time.time() - started,
                                           "log": str(log_path), "cancelled": self._cancel.is_set()})
 
-    def _build_one(self, folder, number, log) -> bool:
+    def _build_one(self, folder, number, log, mode) -> bool:
         cfg = core.read_config(folder)
         version = cfg.get("versionName", "1.0.0")
         self._emit("build:app", {"folder": folder, "status": "running"})
         started = time.time()
-        if core.APK_OUTPUT.exists():
+        apk = core.apk_path(folder, version, number)
+        made = core.APK_OUTPUT if mode == core.FULL else apk
+        if mode == core.FULL and core.APK_OUTPUT.exists():
             core.APK_OUTPUT.unlink()
-        cmd = [str(core.GRADLEW), "assembleRelease", f"-PappFolder={folder}", f"-PbuildNumber={number}", "--console=plain"]
+        cmd = core.build_command(mode, folder, number, apk)
         code, lines = self._run(cmd, folder, log)
         # A daemon left over from an interrupted build, or one that ran out of memory: stop and retry once.
-        if code not in (0, None) and any(core.GRADLE_LOCK_RE.search(l) or core.DAEMON_CRASH_RE.search(l) for l in lines):
+        if mode == core.FULL and code not in (0, None) and any(core.GRADLE_LOCK_RE.search(l) or core.DAEMON_CRASH_RE.search(l) for l in lines):
             self._run([str(core.GRADLEW), "--stop"], folder, log)
             code, lines = self._run(cmd, folder, log)
         seconds = time.time() - started
@@ -316,8 +331,8 @@ class Api:
         if self._cancel.is_set():
             self._emit("build:app", {"folder": folder, "status": "cancelled", "seconds": seconds})
             return False
-        if code != 0 or not core.APK_OUTPUT.exists():
-            reason = core.gradle_reason(lines) or [l for l in lines if core.ERROR_RE.search(l)][-10:] or lines[-10:]
+        if code != 0 or not made.exists():
+            reason = core.failure_reason(lines)
             hints = []
             if any(core.DISK_FULL_RE.search(l) for l in lines):
                 hints.append("The disk is full. Free up a few GB and try again.")
@@ -328,14 +343,14 @@ class Api:
             return False
 
         core.DIST_DIR.mkdir(exist_ok=True)
-        apk = core.DIST_DIR / f"{folder}-v{version}-build{number}.apk"
-        shutil.copy2(core.APK_OUTPUT, apk)
+        if made != apk:
+            shutil.copy2(made, apk)
         self._emit("build:app", {"folder": folder, "status": "ok", "seconds": seconds,
                                  "apk": str(apk), "name": apk.name, "size": core.size_of(apk)})
         return True
 
     def _run(self, cmd, folder, log):
-        """Runs a Gradle command, logging everything and sending its progress steps to the page."""
+        """Runs a build command, logging everything and sending its progress steps to the page."""
         log.write(f"$ {' '.join([Path(cmd[0]).stem, *cmd[1:]])}\n\n")
         lines, steps = [], []
         self._proc = subprocess.Popen(cmd, cwd=core.ROOT, env=core.ENV, stdin=subprocess.DEVNULL,
@@ -345,8 +360,7 @@ class Api:
             line = core.ANSI_RE.sub("", raw.decode("utf-8", errors="replace")).rstrip("\r\n")
             log.write(line + "\n")
             lines.append(line)
-            match = core.TASK_RE.match(line.strip())
-            step = match and core.TASK_STEPS.get(match[1])
+            step = core.step_of(line)
             if step and step not in steps:
                 steps.append(step)
                 self._emit("build:step", {"folder": folder, "step": step, "steps": steps})

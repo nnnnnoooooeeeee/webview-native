@@ -5,21 +5,25 @@ This is the terminal version. build-apk.bat opens the desktop window
   python tool/build_apk.py                     # interactive menu
   python tool/build_apk.py google my-shop      # no questions asked
   python tool/build_apk.py all --build-number 12
+  python tool/build_apk.py google --full       # compile with Gradle
+  python tool/build_apk.py --update-template   # after changing app/ or packer/
 
-Each APK is copied to dist/<app>-v<version>-build<number>.apk and the full
-Gradle output goes to dist/logs/.
+There are two ways to build, both read apps/<app>/ and never change it:
+  fast  fills in the ready-made APK in template/ (packer.jar, about 2 seconds).
+        The default when template/ exists. Needs only Java 17+.
+  full  compiles app/ with Gradle. Also needs the Android SDK.
 
-Gradle reads apps/<app>/ directly (-PappFolder=<app>), so building never
-changes any file in the git working tree.
+Each APK goes to dist/<app>-v<version>-build<number>.apk and the full output
+of the build to dist/logs/.
 
-Needs a JDK 17+ (JAVA_HOME, java on the PATH, or Android Studio's bundled
-one, or tools/jdk from the desktop window's setup) and the Android SDK
-(local.properties, ANDROID_HOME, tools/android-sdk, or the default Android
-Studio location).
+Java is found in JAVA_HOME, on the PATH, in Android Studio or in tools/jdk
+(from the desktop window's setup); the Android SDK in local.properties,
+ANDROID_HOME, tools/android-sdk or the default Android Studio location.
 """
 
 import argparse
 import codecs
+import hashlib
 import json
 import os
 import re
@@ -45,7 +49,17 @@ LOCAL_PROPERTIES = ROOT / "local.properties"
 GRADLEW = ROOT / ("gradlew.bat" if sys.platform == "win32" else "gradlew")
 # Java and the Android SDK installed by the desktop window's setup screen.
 TOOLS_DIR = ROOT / "tools"
-MIN_FREE_GB = 2
+
+# Build modes: fill in the ready-made template APK, or compile with Gradle.
+FAST, FULL = "fast", "full"
+# Made by --update-template; the packaged desktop app brings its own.
+TEMPLATE_DIR = ROOT / "template"
+TEMPLATE_FILES = ("packer.jar", "template.apk", "template.json")
+# Hash of the app/ code the template was made from (see source_hash).
+SOURCE_HASH_FILE = TEMPLATE_DIR / "source.sha256"
+PACKER_DIR = ROOT / "packer"  # only in the repository
+
+MIN_FREE_GB = {FAST: 0.1, FULL: 2}
 FIRST_BUILD_NUMBER = 1
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -58,6 +72,9 @@ TASK_STEPS = {
     "minifyReleaseWithR8": "Shrinking with R8",
     "packageRelease": "Packaging APK",
 }
+# Steps of packer.jar, from its "STEP <name>" lines.
+FAST_STEPS = ["Setting name, package and version", "Drawing the icons", "Packing the APK", "Signing"]
+STEPS = {FAST: FAST_STEPS, FULL: list(TASK_STEPS.values())}
 DISK_FULL_RE = re.compile(r"not enough space on the disk|no space left on device", re.I)
 # A daemon still holding a cache lock from an interrupted build.
 GRADLE_LOCK_RE = re.compile(r"Cannot lock .* as it has already been locked|Timeout waiting to lock", re.I)
@@ -487,6 +504,93 @@ def find_android_sdk():
     return None
 
 
+# --- Fast builds -----------------------------------------------------------
+
+def has_template():
+    return all((TEMPLATE_DIR / name).is_file() for name in TEMPLATE_FILES)
+
+
+def effective_mode(wanted=None):
+    """The mode a build will use: fast, unless full is wanted or there is no template."""
+    return FULL if wanted == FULL or not has_template() else FAST
+
+
+def source_hash():
+    """Hash of everything that decides what code is inside an APK. Line endings
+    don't count: git checks files out differently on Windows and Linux."""
+    files = [ROOT / "build.gradle.kts", ROOT / "app" / "build.gradle.kts", ROOT / "app" / "proguard-rules.pro"]
+    files += [f for f in (ROOT / "app" / "src").rglob("*") if f.is_file()]
+    total = hashlib.sha256()
+    for name, file in sorted((f.relative_to(ROOT).as_posix(), f) for f in files if f.is_file()):
+        content = file.read_bytes().replace(b"\r\n", b"\n")
+        total.update(f"{name} {hashlib.sha256(content).hexdigest()}\n".encode())
+    return total.hexdigest()
+
+
+def template_outdated():
+    """True when app/ was changed after the template was made."""
+    try:
+        return SOURCE_HASH_FILE.read_text().strip() != source_hash()
+    except OSError:
+        return True
+
+
+def update_template():
+    """Compiles the template APK and packer.jar into template/. Returns an error text or None."""
+    if not PACKER_DIR.is_dir():
+        return "The template can only be made in the full project (packer/ is missing)."
+    if not find_java():
+        return "No Java 17 or newer found."
+    if not find_android_sdk():
+        return "Android SDK not found."
+    made_from = source_hash()  # before compiling: a change made meanwhile counts as newer
+    cmd = [str(GRADLEW), ":packer:desktopTemplate", "--console=plain"]
+    if apps := available_apps():
+        cmd.append(f"-PappFolder={apps[0]}")  # any app: the template does not use it
+    if subprocess.call(cmd, cwd=ROOT, env=ENV, stdin=subprocess.DEVNULL) != 0:
+        return "Gradle could not build the template."
+    TEMPLATE_DIR.mkdir(exist_ok=True)
+    for name in TEMPLATE_FILES:
+        shutil.copy2(PACKER_DIR / "build" / "desktop" / name, TEMPLATE_DIR / name)
+    SOURCE_HASH_FILE.write_text(made_from + "\n")
+    return None
+
+
+def apk_path(app, version, number):
+    return DIST_DIR / f"{app}-v{version}-build{number}.apk"
+
+
+def build_command(mode, app, number, apk):
+    """The command that builds `app`. Fast builds write `apk`, full builds APK_OUTPUT."""
+    if mode == FULL:
+        return [str(GRADLEW), ":app:assembleRelease", f"-PappFolder={app}", f"-PbuildNumber={number}",
+                "--console=plain"]
+    # Small heap and simple compiler: it runs for 2 seconds, also on a PC low on memory.
+    # Relative paths (the command runs in ROOT): see packer/.../Main.kt.
+    return [str(JAVA_EXE), "-Xmx512m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1",
+            "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
+            "-jar", f"{TEMPLATE_DIR.name}/packer.jar", "--template", TEMPLATE_DIR.name,
+            "--app", f"{APPS_DIR.name}/{app}", "--number", str(number), "--output", f"{DIST_DIR.name}/{apk.name}"]
+
+
+def remove_leftovers():
+    """Deletes the temporary files a cancelled fast build leaves in dist/."""
+    for f in DIST_DIR.glob("packer*.tmp"):
+        try:
+            f.unlink()
+        except OSError:
+            pass  # still open; removed after the next build
+
+
+def step_of(line):
+    """The progress step an output line of either build announces, or None."""
+    line = line.strip()
+    if line.startswith("STEP "):
+        return line[5:]
+    match = TASK_RE.match(line)
+    return match and TASK_STEPS.get(match[1])
+
+
 # --- Running commands ------------------------------------------------------
 
 def kill(proc):
@@ -517,8 +621,7 @@ def run(cmd, label, log):
             *done, rest = re.split(r"\r\n?|\n", rest + text)
             lines.extend(done)
             for line in done:
-                match = TASK_RE.match(line.strip())
-                step = match and TASK_STEPS.get(match[1])
+                step = step_of(line)
                 if step and step not in steps:
                     steps.append(step)
         if rest:
@@ -575,19 +678,25 @@ def gradle_reason(lines):
     return reason if len(reason) <= 8 else [*reason[:2], "…", *reason[-5:]]
 
 
+def failure_reason(lines):
+    """The output lines that say why a build failed."""
+    return (gradle_reason(lines)
+            or [l.removeprefix("ERROR: ") for l in lines if l.startswith("ERROR: ")]  # packer.jar
+            or [l for l in lines if ERROR_RE.search(l)][-10:]
+            or [l for l in lines if l.strip()][-10:])
+
+
 def show_failure(what, code, lines, seconds):
     say(red("✗"), f"{what} failed after {duration(seconds)} (exit code {code})")
     # Wrapped, not cut off: the reason is often at the end of the line.
-    shown = (gradle_reason(lines) or [l for l in lines if ERROR_RE.search(l)]
-             or [l for l in lines if l.strip()])
-    for line in shown[-10:]:
+    for line in failure_reason(lines):
         for part in textwrap.wrap(line.strip(), max(columns() - 7, 20), subsequent_indent="  "):
             print("    " + dim(part))
     if any(DISK_FULL_RE.search(l) for l in lines):
         say(yellow("!"), "The disk is full. Free up a few GB on the drive with the project"
             " and with C:\\Users\\<you>\\.gradle, then try again.")
     if any(DAEMON_CRASH_RE.search(l) for l in lines):
-        say(yellow("!"), "The computer ran out of memory during the Gradle build. Close other"
+        say(yellow("!"), "The computer ran out of memory during the build. Close other"
             " programs (extra VS Code windows, Android Studio, browsers) and try again; the JVM's"
             " crash report is hs_err_pid*.log in the project folder.")
 
@@ -596,11 +705,12 @@ def run_step(cmd, label, log):
     """Run `cmd`; raise BuildError (after printing why) when it fails."""
     started = time.time()
     code, lines = run(cmd, label, log)
-    if code != 0 and GRADLEW.exists() and any(GRADLE_LOCK_RE.search(l) for l in lines):
+    gradle = cmd[0] == str(GRADLEW) and GRADLEW.exists()
+    if code != 0 and gradle and any(GRADLE_LOCK_RE.search(l) for l in lines):
         say(yellow("!"), "A Gradle daemon still holds a lock from an interrupted build."
             " Stopping the Gradle daemons and trying again.")
         retry = True
-    elif code != 0 and GRADLEW.exists() and any(DAEMON_CRASH_RE.search(l) for l in lines):
+    elif code != 0 and gradle and any(DAEMON_CRASH_RE.search(l) for l in lines):
         say(yellow("!"), "The Gradle daemon ran out of memory. Stopping idle Gradle daemons"
             " to free memory and trying again.")
         retry = True
@@ -617,15 +727,16 @@ def run_step(cmd, label, log):
 
 # --- Building --------------------------------------------------------------
 
-def build_app(result, number, log):
+def build_app(result, number, log, mode):
     started = time.time()
+    apk = apk_path(result.app, result.version, number)
+    made = APK_OUTPUT if mode == FULL else apk
     try:
-        if APK_OUTPUT.exists():
+        if mode == FULL and APK_OUTPUT.exists():
             APK_OUTPUT.unlink()
-        run_step([str(GRADLEW), "assembleRelease", f"-PappFolder={result.app}",
-                  f"-PbuildNumber={number}", "--console=plain"], f"Building {result.app}", log)
-        if not APK_OUTPUT.exists():
-            say(red("✗"), f"Gradle finished but {rel(APK_OUTPUT)} is missing.")
+        run_step(build_command(mode, result.app, number, apk), f"Building {result.app}", log)
+        if not made.exists():
+            say(red("✗"), f"The build finished but {rel(made)} is missing.")
             raise BuildError("missing APK")
     except BuildError:
         result.status = "failed"
@@ -634,8 +745,9 @@ def build_app(result, number, log):
         result.seconds = time.time() - started
 
     DIST_DIR.mkdir(exist_ok=True)
-    result.apk = DIST_DIR / f"{result.app}-v{result.version}-build{number}.apk"
-    shutil.copy2(APK_OUTPUT, result.apk)
+    if made != apk:
+        shutil.copy2(made, apk)
+    result.apk = apk
     result.status, result.size = "ok", size_of(result.apk)
     say(green("✓"), f"Built in {duration(result.seconds)}")
     print(f"  {cyan('→')} {rel(result.apk)}  " + dim(f"({result.size})"))
@@ -652,20 +764,27 @@ def banner():
     box([(APP_TITLE, bold), ("Build release APKs for the apps in apps/", dim)])
 
 
-def plan(results, number, java, sdk):
+def plan(results, number, java, sdk, mode):
     rows = [f"{'Apps' if i == 0 else '':<10}{i + 1}. {r.app}  ({r.name} v{r.version})"
             for i, r in enumerate(results)]
     rows += [f"Build     {number}",
              f"Output    {rel(DIST_DIR)}{os.sep}",
              f"Signing   {'release key (key.properties)' if KEY_PROPERTIES.is_file() else 'debug key'}",
-             f"Java      {java}",
-             f"SDK       {sdk}"]
+             f"Method    {'fast (ready-made template)' if mode == FAST else 'full (Gradle)'}",
+             f"Java      {java}"]
+    if mode == FULL:
+        rows.append(f"SDK       {sdk}")
     print()
     box(rows, "Build plan")
 
 
-def plan_warnings(results, number, last):
+def plan_warnings(results, number, last, mode):
     warnings = []
+    if mode == FAST and template_outdated():
+        warnings.append("The code in app/ changed after the template was made, and a fast build does not"
+                        " include those changes. "
+                        + ("Run python tool/build_apk.py --update-template, or use a full build."
+                           if PACKER_DIR.is_dir() else "Use a full build to include them."))
     if not KEY_PROPERTIES.is_file():
         warnings.append("key.properties is missing: the APKs get the debug key and"
                         " won't install as an update over an APK from GitHub Releases"
@@ -675,11 +794,11 @@ def plan_warnings(results, number, last):
                         f" {last}: phones refuse it as an update over that build.")
     for path in {ROOT.anchor, Path.home().anchor}:
         free = free_gb(path)
-        if free is not None and free < MIN_FREE_GB:
+        if free is not None and free < MIN_FREE_GB[mode]:
             warnings.append(f"Only {free:.1f} GB free on {path} - the build needs about"
-                            f" {MIN_FREE_GB} GB and will probably fail.")
+                            f" {MIN_FREE_GB[mode]} GB and will probably fail.")
     existing = [r.app for r in results
-                if (DIST_DIR / f"{r.app}-v{r.version}-build{number}.apk").exists()]
+                if apk_path(r.app, r.version, number).exists()]
     if existing:
         warnings.append(f"dist/ already has build {number} of {', '.join(existing)}:"
                         " it will be replaced.")
@@ -719,9 +838,18 @@ def main():
     parser.add_argument("apps", nargs="*", help="Folder names, numbers or 'all'. Empty: menu.")
     parser.add_argument("--build-number", type=int,
                         help=f"versionCode (default: last local build + 1, at least {FIRST_BUILD_NUMBER})")
+    parser.add_argument("--full", action="store_true",
+                        help="Compile with Gradle instead of using the ready-made template.")
+    parser.add_argument("--update-template", action="store_true",
+                        help="Make the template for fast builds (after changing app/ or packer/), then stop.")
     args = parser.parse_args()
 
     COLOR = use_colors()
+    if args.update_template:
+        error = update_template()
+        say(red("✗") if error else green("✓"), error or f"Template updated: {rel(TEMPLATE_DIR)}{os.sep}")
+        return 1 if error else 0
+    mode = effective_mode(FULL if args.full else None)
     interactive = not args.apps
     banner()
 
@@ -734,8 +862,8 @@ def main():
         say(red("✗"), "No Java 17 or newer found. Install Android Studio (it brings its own"
             " Java) or a JDK such as https://adoptium.net/, or set JAVA_HOME.")
         return 1
-    sdk = find_android_sdk()
-    if not sdk:
+    sdk = find_android_sdk() if mode == FULL else None
+    if mode == FULL and not sdk:
         say(red("✗"), "Android SDK not found. Install Android Studio, or set ANDROID_HOME,"
             " or put sdk.dir=<path> in local.properties.")
         return 1
@@ -765,8 +893,8 @@ def main():
         cfg = read_config(app)
         results.append(Result(app, cfg.get("appName", app), cfg.get("versionName", "1.0.0")))
 
-    plan(results, number, java, sdk)
-    for warning in plan_warnings(results, number, last):
+    plan(results, number, java, sdk, mode)
+    for warning in plan_warnings(results, number, last, mode):
         say(yellow("!"), warning)
     if interactive and not confirm("Start the build?"):
         print("  Cancelled.")
@@ -776,13 +904,14 @@ def main():
     log_path = LOG_DIR / f"build-{time.strftime('%Y%m%d-%H%M%S')}.log"
     started = time.time()
     with open(log_path, "w", encoding="utf-8", newline="") as log:
+        remove_leftovers()
         log.write(f"{APP_TITLE}, build {number},"
                   f" {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
-        log.write(f"Apps: {', '.join(chosen)}\n{java}\nSDK: {sdk}\n\n")
+        log.write(f"Apps: {', '.join(chosen)}\nMethod: {mode}\n{java}\n\n")
         for i, result in enumerate(results, 1):
             print()
             rule(f"[{i}/{len(results)}] {result.app} · {result.name} v{result.version}")
-            build_app(result, number, log)
+            build_app(result, number, log, mode)
 
     if any(r.status == "ok" for r in results):
         BUILD_NUMBER_FILE.write_text(str(number))
