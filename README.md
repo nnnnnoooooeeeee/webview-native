@@ -66,20 +66,22 @@ Build apps right on your phone, without a computer or internet.
 1. Download `WebView-APK-Builder-<version>.apk` from [Releases](../../releases)
    on your phone and open it. If Android asks, allow **Install unknown apps**
    for your browser or file manager.
-2. In the **Apps** tab, tap **Add app**, then fill in the name and website and
-   pick an icon.
-3. Tick the apps you want and tap **Build**.
+2. Tap **Add app**, then fill in the name and website and pick an icon: an
+   **Image**, or **Text** with your own font, size and colors.
+3. Tap the apps you want, then **Build**. Check the summary and confirm.
 4. When it finishes, tap **Install** to put the app on this phone, or
    **Share** to send it to someone else.
 
 | Your apps | Add an app | Building | Done |
 |:---:|:---:|:---:|:---:|
-| <img src="docs/screenshots/phone-apps.png" width="200" alt="Phone app: list of apps with two ticked"> | <img src="docs/screenshots/phone-add-app.png" width="200" alt="Phone app: Add app form"> | <img src="docs/screenshots/phone-building.png" width="200" alt="Phone app: building 2 of 3"> | <img src="docs/screenshots/phone-done.png" width="200" alt="Phone app: 3 APKs ready with Install buttons"> |
+| <img src="docs/screenshots/phone-apps.png" width="200" alt="Phone app: app icons with two selected"> | <img src="docs/screenshots/phone-add-app.png" width="200" alt="Phone app: Add app form"> | <img src="docs/screenshots/phone-building.png" width="200" alt="Phone app: build progress as a ring around the current app icon"> | <img src="docs/screenshots/phone-done.png" width="200" alt="Phone app: 3 APKs ready with Install buttons"> |
 
-The other tabs:
+To change an app later, tap the pencil button, then the app (or hold its icon).
 
-- **Builds**: every APK you have built, ready to install, share, save or delete.
-- **Key**: your signing key. Back it up! See [Updating your apps](#updating-your-apps).
+The screens in the bar at the bottom:
+
+- **Output**: every APK you have built, ready to install, share, save or delete.
+- **Signing**: your signing key. Back it up! See [Updating your apps](#updating-your-apps).
 - **Settings**: light, dark or pure black (AMOLED) theme, and wallpaper
   colours on Android 12+.
 
@@ -130,12 +132,12 @@ the old app first, and they lose its data, such as their login.
 
 - **Desktop app:** go to the **Signing** screen and either create a new key or
   choose one you already have.
-- **Phone app:** go to the **Key** tab. A key is created automatically on your
+- **Phone app:** go to the **Signing** screen. A key is created automatically on your
   first build.
 
-| Desktop: Signing screen | Phone: Key tab |
+| Desktop: Signing screen | Phone: Signing screen |
 |:---:|:---:|
-| <img src="docs/screenshots/desktop-signing.png" width="400" alt="Desktop app: Signing key screen with a release key in use"> | <img src="docs/screenshots/phone-key.png" width="200" alt="Phone app: Key tab with Create new and Import buttons"> |
+| <img src="docs/screenshots/desktop-signing.png" width="400" alt="Desktop app: Signing key screen with a release key in use"> | <img src="docs/screenshots/phone-key.png" width="200" alt="Phone app: Signing key screen with the automatic key in use"> |
 
 **Back up your key and its password somewhere safe.** If you lose it, you
 can never update your apps again.
@@ -220,7 +222,7 @@ edit `config.json`:
 | `versionName` | The version people see, e.g. `1.0.0`. |
 | `iconBackground` | *(optional)* Background colour behind the icon, e.g. `#FFFFFF`. Default is white. |
 | `pullToRefresh` | *(optional)* Set to `false` to turn off pull to refresh. Default is on. |
-| `iconText` | *(optional)* Written by the desktop app when `icon.png` was made from text, so you can change that text later. Builds only use `icon.png`. |
+| `iconText` | *(optional)* Written by the desktop and phone apps when `icon.png` was made from text, so you can change that text later. Builds only use `icon.png`. |
 
 If something is missing or wrong, the build stops and tells you what to fix.
 

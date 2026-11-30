@@ -4,6 +4,42 @@ import org.json.JSONObject
 
 //========== APP PROJECT ==========
 
+/** The settings of an icon made from text ("iconText" in config.json), so the text can be changed later. */
+data class IconText(
+    val text: String,
+    val font: String = "Nunito Sans",
+    val bold: Boolean = true,
+    val italic: Boolean = false,
+    val color: String,
+    /** Percent of the largest size that fits. */
+    val size: Int = 80,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("text", text)
+        put("font", font)
+        put("bold", bold)
+        put("italic", italic)
+        put("color", color)
+        put("size", size)
+    }
+
+    companion object {
+        /** Null for an icon that is an image. */
+        fun fromJson(json: JSONObject?): IconText? {
+            val text = json?.optString("text").orEmpty().trim()
+            if (json == null || text.isEmpty()) return null
+            return IconText(
+                text = text.take(40),
+                font = json.optString("font").ifEmpty { "Nunito Sans" },
+                bold = json.optBoolean("bold", true),
+                italic = json.optBoolean("italic", false),
+                color = json.optString("color").takeIf(Validation::isColor) ?: "#000000",
+                size = json.optInt("size", 80).coerceIn(20, 100),
+            )
+        }
+    }
+}
+
 /** One app the builder can turn into an APK: the same fields as apps/<folder>/config.json. */
 data class AppProject(
     val folder: String,
@@ -13,6 +49,7 @@ data class AppProject(
     val versionName: String,
     val iconBackground: String = "#FFFFFF",
     val pullToRefresh: Boolean = true,
+    val iconText: IconText? = null,
 ) {
     fun toJson(): String = JSONObject().apply {
         put("appName", appName)
@@ -21,6 +58,7 @@ data class AppProject(
         put("versionName", versionName)
         put("iconBackground", iconBackground)
         put("pullToRefresh", pullToRefresh)
+        if (iconText != null) put("iconText", iconText.toJson())
     }.toString(2)
 
     /** Short text for the round avatar: first letter of each word, numbers kept whole. */
@@ -40,6 +78,7 @@ data class AppProject(
                 versionName = json.optString("versionName", "1.0.0"),
                 iconBackground = json.optString("iconBackground", "#FFFFFF"),
                 pullToRefresh = json.optBoolean("pullToRefresh", true),
+                iconText = IconText.fromJson(json.optJSONObject("iconText")),
             )
         }
     }

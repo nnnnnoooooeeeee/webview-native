@@ -111,7 +111,7 @@ than the installed one. Each tool keeps its own counter:
 
 - Desktop window and terminal: `dist/.last_build_number`, suggested as last
   build + 1.
-- Android builder app: its own counter, shown as a chip on the Apps tab.
+- Android builder app: its own counter, shown next to the Build button.
 - GitHub Actions: the workflow run number plus the repository variable
   `BUILD_NUMBER_OFFSET` (default 0), or the number entered when running the
   workflow.

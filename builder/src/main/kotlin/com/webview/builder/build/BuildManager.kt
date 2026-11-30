@@ -12,6 +12,7 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
@@ -53,6 +54,10 @@ class BuildManager(
     var buildNumber by mutableIntStateOf(settings.nextBuildNumber)
         private set
 
+    /** When the current (or last) run started, in SystemClock.elapsedRealtime() milliseconds. */
+    var startedAt by mutableLongStateOf(0L)
+        private set
+
     var jobs by mutableStateOf<List<BuildJob>>(emptyList())
         private set
 
@@ -71,6 +76,7 @@ class BuildManager(
         val number = settings.nextBuildNumber
         val run = selected.map { BuildJob(it) }
         buildNumber = number
+        startedAt = SystemClock.elapsedRealtime()
         jobs = run
         cancelled = false
         running = true

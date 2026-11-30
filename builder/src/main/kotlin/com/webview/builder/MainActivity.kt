@@ -8,16 +8,15 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,32 +26,33 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import com.webview.builder.ui.AppsScreen
-import com.webview.builder.ui.BuildScreen
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.webview.builder.sign.KeyStatus
 import com.webview.builder.ui.BuilderTheme
+import com.webview.builder.ui.DockTab
+import com.webview.builder.ui.DockTabs
 import com.webview.builder.ui.EditAppScreen
+import com.webview.builder.ui.HomeScreen
+import com.webview.builder.ui.HomeState
 import com.webview.builder.ui.KeyScreen
 import com.webview.builder.ui.OutputsScreen
 import com.webview.builder.ui.SettingsScreen
+import com.webview.builder.ui.Type
 import com.webview.builder.ui.isDarkTheme
+import com.webview.builder.ui.palette
+import kotlinx.coroutines.delay
 
 //========== MAIN ACTIVITY ==========
 
-/** Screens shown over the tabs. */
-private sealed interface Overlay {
-    data object None : Overlay
-    data class Edit(val folder: String?) : Overlay
-    data object Build : Overlay
-}
-
-private enum class Tab(val label: String, val icon: ImageVector) {
-    APPS("Apps", Icons.Filled.Home),
-    BUILDS("Builds", Icons.Filled.List),
-    KEY("Key", Icons.Filled.Lock),
-    SETTINGS("Settings", Icons.Filled.Settings),
-}
+/** The screens; all others are opened from HOME, and back returns there. */
+private enum class Screen { HOME, EDIT, OUTPUT, SIGNING, SETTINGS }
 
 class MainActivity : ComponentActivity() {
 
@@ -73,64 +73,91 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun BuilderNavigation(app: BuilderApp) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
-    var overlay by remember { mutableStateOf<Overlay>(if (app.builds.running) Overlay.Build else Overlay.None) }
-    // Bumped after an edit so the apps list reloads from storage.
+fun BuilderNavigation(app: BuilderApp) {
+    var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
+    // The app being edited; null for a new one.
+    var editFolder by rememberSaveable { mutableStateOf<String?>(null) }
+    val home = rememberSaveable(saver = HomeState.Saver) { HomeState(showBuild = app.builds.running) }
+    // Bumped after an edit so the apps reload from storage.
     var revision by remember { mutableIntStateOf(0) }
+    // A new object for each message, so the same text can be shown again.
+    var message by remember { mutableStateOf<Message?>(null) }
 
-    BackHandler(enabled = overlay != Overlay.None) { overlay = Overlay.None }
+    val goHome = { screen = Screen.HOME }
+    val open = { tab: DockTab ->
+        home.editing = false
+        message = null
+        screen = when (tab) {
+            DockTab.OUTPUT -> Screen.OUTPUT
+            DockTab.SIGNING -> Screen.SIGNING
+            DockTab.SETTINGS -> Screen.SETTINGS
+        }
+    }
+    val edit = { folder: String? ->
+        home.editing = false
+        message = null
+        editFolder = folder
+        screen = Screen.EDIT
+    }
+    BackHandler(enabled = screen != Screen.HOME || home.editing || (home.showBuild && !app.builds.running)) {
+        when {
+            screen != Screen.HOME -> screen = Screen.HOME
+            home.editing -> home.editing = false
+            else -> home.showBuild = false
+        }
+    }
 
-    AnimatedContent(targetState = overlay, label = "overlay") { current ->
-        when (current) {
-            is Overlay.Edit -> EditAppScreen(
-                app = app,
-                folder = current.folder,
-                onClose = { changed ->
-                    if (changed) revision++
-                    overlay = Overlay.None
-                },
-            )
-            Overlay.Build -> BuildScreen(
-                app = app,
-                onClose = { overlay = Overlay.None },
-                onShowBuilds = {
-                    tab = Tab.BUILDS.ordinal
-                    overlay = Overlay.None
-                },
-            )
-            Overlay.None -> Scaffold(
-                bottomBar = {
-                    NavigationBar {
-                        Tab.entries.forEach { t ->
-                            NavigationBarItem(
-                                selected = tab == t.ordinal,
-                                onClick = { tab = t.ordinal },
-                                icon = { Icon(t.icon, contentDescription = null) },
-                                label = { Text(t.label) },
-                            )
-                        }
-                    }
-                },
-            ) { padding ->
-                val modifier = Modifier.padding(padding)
-                when (Tab.entries[tab]) {
-                    Tab.APPS -> AppsScreen(
-                        app = app,
-                        revision = revision,
-                        modifier = modifier,
-                        onAdd = { overlay = Overlay.Edit(null) },
-                        onEdit = { overlay = Overlay.Edit(it) },
-                        onBuild = { selected ->
-                            app.builds.start(selected)
-                            overlay = Overlay.Build
-                        },
-                    )
-                    Tab.BUILDS -> OutputsScreen(app, modifier)
-                    Tab.KEY -> KeyScreen(app, modifier)
-                    Tab.SETTINGS -> SettingsScreen(app, modifier)
-                }
+    Box(Modifier.fillMaxSize().background(palette.ground)) {
+        AnimatedContent(targetState = screen, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "screen") { current ->
+            val tabs: @Composable (DockTab) -> Unit = { active ->
+                DockTabs(active, warnKey = app.keys.status != KeyStatus.RELEASE, onOpen = open)
+            }
+            when (current) {
+                Screen.HOME -> HomeScreen(app, home, revision, onAdd = { edit(null) }, onEdit = { edit(it) }, onOpen = open)
+                Screen.EDIT -> EditAppScreen(
+                    app = app,
+                    folder = editFolder,
+                    onClose = goHome,
+                    onSaved = { name, folder ->
+                        // A renamed app stays selected.
+                        val old = editFolder
+                        if (old != null && old in home.selected) home.selected = home.selected - old + folder
+                        message = Message("$name saved")
+                        revision++
+                        goHome()
+                    },
+                    onDeleted = { name ->
+                        editFolder?.let { home.selected -= it }
+                        message = Message("$name deleted")
+                        revision++
+                        goHome()
+                    },
+                )
+                Screen.OUTPUT -> OutputsScreen(app, goHome, { tabs(DockTab.OUTPUT) }) { message = Message(it) }
+                Screen.SIGNING -> KeyScreen(app, goHome, { tabs(DockTab.SIGNING) }) { message = Message(it) }
+                Screen.SETTINGS -> SettingsScreen(app, goHome) { tabs(DockTab.SETTINGS) }
             }
         }
+        MessageBubble(message, Modifier.align(Alignment.BottomCenter)) { message = null }
+    }
+}
+
+private class Message(val text: String)
+
+/** A short message above the dock; it goes away by itself. */
+@Composable
+private fun MessageBubble(message: Message?, modifier: Modifier, onDone: () -> Unit) {
+    if (message == null) return
+    LaunchedEffect(message) {
+        delay(4000)
+        onDone()
+    }
+    Box(modifier.safeDrawingPadding().padding(start = 24.dp, end = 24.dp, bottom = 144.dp)) {
+        Text(
+            message.text,
+            Modifier.clip(RoundedCornerShape(22.dp)).background(palette.ink).padding(horizontal = 22.dp, vertical = 13.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+            color = palette.ground, style = Type.button, textAlign = TextAlign.Center,
+        )
     }
 }

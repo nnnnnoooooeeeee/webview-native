@@ -3,9 +3,9 @@ package com.webview.builder.ui
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.MaterialExpressiveTheme
-import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -13,113 +13,132 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import com.webview.builder.R
 import com.webview.builder.data.Settings
 import com.webview.builder.data.ThemeMode
 
 //========== COLORS ==========
-// Tonal palette from the seed #4F55B8 (indigo), with a green "success" and an
-// amber "warning" pair used for build results and key status.
+// The palette of the desktop app (tool/web/style.css): app icons on a
+// periwinkle ground, white sheets and a dock.
 
-private val Light = lightColorScheme(
-    primary = Color(0xFF4F55B8), onPrimary = Color.White,
-    primaryContainer = Color(0xFFE0E0FF), onPrimaryContainer = Color(0xFF2F3593),
-    secondary = Color(0xFF5C5D72), onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE2E0F9), onSecondaryContainer = Color(0xFF1A1A2C),
-    tertiary = Color(0xFF7A4F7A), onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFFFD8E8), onTertiaryContainer = Color(0xFF5C1140),
-    error = Color(0xFFBA1A1A), onError = Color.White,
-    errorContainer = Color(0xFFFFDAD6), onErrorContainer = Color(0xFF93000A),
-    background = Color(0xFFFCF8FF), onBackground = Color(0xFF1B1B21),
-    surface = Color(0xFFFCF8FF), onSurface = Color(0xFF1B1B21),
-    surfaceVariant = Color(0xFFE4E1EA), onSurfaceVariant = Color(0xFF46464F),
-    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF6F2FC),
-    surfaceContainer = Color(0xFFF0ECF6), surfaceContainerHigh = Color(0xFFEAE6F0),
-    surfaceContainerHighest = Color(0xFFE4E1EA),
-    outline = Color(0xFF777680), outlineVariant = Color(0xFFC7C5D0),
+@Immutable
+data class Palette(
+    val ground: Color, val ink: Color, val soft: Color, val well: Color, val sheet: Color,
+    val pri: Color, val onPri: Color, val line: Color, val rest: Color, val dash: Color,
+    val ok: Color, val onOk: Color, val okBg: Color, val okInk: Color,
+    val bad: Color, val onBad: Color, val badBg: Color, val badInk: Color,
+    val warnBg: Color, val warnInk: Color, val warnDot: Color,
+    val scrim: Color,
 )
 
-private val Dark = darkColorScheme(
-    primary = Color(0xFFBFC2FF), onPrimary = Color(0xFF1E2578),
-    primaryContainer = Color(0xFF363C9E), onPrimaryContainer = Color(0xFFE0E0FF),
-    secondary = Color(0xFFC5C4DD), onSecondary = Color(0xFF2E2F42),
-    secondaryContainer = Color(0xFF44445E), onSecondaryContainer = Color(0xFFE2E0F9),
-    tertiary = Color(0xFFE9B5E6), onTertiary = Color(0xFF47204A),
-    tertiaryContainer = Color(0xFF7B2958), onTertiaryContainer = Color(0xFFFFD8E8),
-    error = Color(0xFFFFB4AB), onError = Color(0xFF690005),
-    errorContainer = Color(0xFF93000A), onErrorContainer = Color(0xFFFFDAD6),
-    background = Color(0xFF131318), onBackground = Color(0xFFE4E1E9),
-    surface = Color(0xFF131318), onSurface = Color(0xFFE4E1E9),
-    surfaceVariant = Color(0xFF46464F), onSurfaceVariant = Color(0xFFC7C5D0),
-    surfaceContainerLowest = Color(0xFF0E0E13), surfaceContainerLow = Color(0xFF1B1B21),
-    surfaceContainer = Color(0xFF1F1F25), surfaceContainerHigh = Color(0xFF2A292F),
-    surfaceContainerHighest = Color(0xFF35343A),
-    outline = Color(0xFF918F9A), outlineVariant = Color(0xFF46464F),
+private val LightPalette = Palette(
+    ground = Color(0xFFD5D9F5), ink = Color(0xFF1C1F4A), soft = Color(0xFF474B7D), well = Color(0xFFECEEFC), sheet = Color.White,
+    pri = Color(0xFF3B41A5), onPri = Color.White, line = Color(0xFF9DA3D6), rest = Color(0xFFB3B8E8), dash = Color(0xFF5A60B5),
+    ok = Color(0xFF1F6B43), onOk = Color.White, okBg = Color(0xFFD3F0DE), okInk = Color(0xFF0A3A20),
+    bad = Color(0xFFA8231B), onBad = Color.White, badBg = Color(0xFFFBE0DD), badInk = Color(0xFF5E0F0A),
+    warnBg = Color(0xFFFFDDB4), warnInk = Color(0xFF2A1700), warnDot = Color(0xFFD96B00),
+    scrim = Color(0x731C1F4A),
 )
 
-/** Pure black surfaces; containers stay a little lighter so cards remain visible. */
-private fun ColorScheme.amoled() = copy(
-    background = Color.Black, surface = Color.Black,
-    surfaceContainerLowest = Color.Black, surfaceContainerLow = Color(0xFF0B0B0E),
-    surfaceContainer = Color(0xFF111115), surfaceContainerHigh = Color(0xFF18181D),
-    surfaceContainerHighest = Color(0xFF202026),
+private val DarkPalette = Palette(
+    ground = Color(0xFF181A30), ink = Color(0xFFE8E9FB), soft = Color(0xFFB4B7DD), well = Color(0xFF353960), sheet = Color(0xFF252845),
+    pri = Color(0xFFBFC2FF), onPri = Color(0xFF1A1F66), line = Color(0xFF3B3F6B), rest = Color(0xFF4A4E82), dash = Color(0xFF9297E0),
+    ok = Color(0xFF8FD6A6), onOk = Color(0xFF07301A), okBg = Color(0xFF1D4A34), okInk = Color(0xFFC6F0D3),
+    bad = Color(0xFFFFB4AB), onBad = Color(0xFF5E0F0A), badBg = Color(0xFF5A2320), badInk = Color(0xFFFFDAD6),
+    warnBg = Color(0xFF6A4509), warnInk = Color(0xFFFFE6C7), warnDot = Color(0xFFFFB454),
+    scrim = Color(0x9E050610),
 )
 
-/** Success and warning colors, which Material's ColorScheme has no slots for. */
-class StatusColors(
-    val success: Color, val onSuccess: Color, val successContainer: Color, val onSuccessContainer: Color,
-    val warningContainer: Color, val onWarningContainer: Color,
+/** Pure black ground; sheets stay a little lighter so they remain visible. */
+private fun Palette.amoled(dynamic: Boolean) =
+    if (dynamic) copy(ground = Color.Black)
+    else copy(ground = Color.Black, sheet = Color(0xFF15172B), well = Color(0xFF2A2D50))
+
+/** The same roles with colors from the wallpaper. Success and warning keep their meaning, so they stay. */
+private fun Palette.from(s: ColorScheme, dark: Boolean) = copy(
+    ground = if (dark) s.surface else s.secondaryContainer,
+    ink = if (dark) s.onSurface else s.onSecondaryContainer,
+    soft = s.onSurfaceVariant,
+    well = if (dark) s.surfaceContainerHighest else s.surfaceContainerHigh,
+    sheet = if (dark) s.surfaceContainer else s.surfaceContainerLowest,
+    pri = s.primary, onPri = s.onPrimary,
+    line = s.outlineVariant, rest = if (dark) s.outlineVariant else s.inversePrimary, dash = s.outline,
+    bad = s.error, onBad = s.onError, badBg = s.errorContainer, badInk = s.onErrorContainer,
 )
 
-private val LightStatus = StatusColors(
-    Color(0xFF2B6A46), Color.White, Color(0xFFB3F1C6), Color(0xFF00391E), Color(0xFFFFDDB4), Color(0xFF2A1700),
-)
-private val DarkStatus = StatusColors(
-    Color(0xFF98D5AB), Color(0xFF00391E), Color(0xFF0F5130), Color(0xFFB3F1C6), Color(0xFF653E00), Color(0xFFFFDDB4),
-)
+/** Material's colors from the palette, for its switches, sliders, menus and sheets. */
+private fun Palette.scheme(dark: Boolean): ColorScheme =
+    (if (dark) darkColorScheme() else lightColorScheme()).copy(
+        primary = pri, onPrimary = onPri, primaryContainer = well, onPrimaryContainer = ink,
+        secondary = pri, onSecondary = onPri, secondaryContainer = well, onSecondaryContainer = ink,
+        background = ground, onBackground = ink, surface = sheet, onSurface = ink,
+        surfaceVariant = well, onSurfaceVariant = soft,
+        surfaceContainerLowest = sheet, surfaceContainerLow = sheet, surfaceContainer = sheet,
+        surfaceContainerHigh = sheet, surfaceContainerHighest = well,
+        error = bad, onError = onBad, errorContainer = badBg, onErrorContainer = badInk,
+        outline = dash, outlineVariant = line,
+    )
 
-val LocalStatusColors = staticCompositionLocalOf { LightStatus }
+private val LocalPalette = staticCompositionLocalOf { LightPalette }
+
+val palette: Palette
+    @Composable @ReadOnlyComposable get() = LocalPalette.current
 
 //========== TYPOGRAPHY ==========
-// Expressive: heavier display and headline weights than the Material defaults.
 
-private val Base = Typography()
-private val ExpressiveType = Base.copy(
-    displaySmall = Base.displaySmall.copy(fontWeight = FontWeight.ExtraBold),
-    headlineLarge = Base.headlineLarge.copy(fontWeight = FontWeight.ExtraBold),
-    headlineMedium = Base.headlineMedium.copy(fontWeight = FontWeight.Bold),
-    headlineSmall = Base.headlineSmall.copy(fontWeight = FontWeight.Bold),
-    titleLarge = Base.titleLarge.copy(fontWeight = FontWeight.Bold),
-    titleMedium = Base.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+@OptIn(ExperimentalTextApi::class)
+private fun nunito(weight: Int) =
+    Font(R.font.nunito_sans, FontWeight(weight), variationSettings = FontVariation.Settings(FontVariation.weight(weight)))
+
+val Nunito = FontFamily(nunito(500), nunito(600), nunito(700), nunito(800))
+
+/** The text styles of the screens. */
+object Type {
+    val title = TextStyle(fontFamily = Nunito, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.3).sp)
+    val body = TextStyle(fontFamily = Nunito, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+    val strong = body.copy(fontWeight = FontWeight.ExtraBold)
+    val button = body.copy(fontWeight = FontWeight.Bold)
+    val input = body.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+    val small = TextStyle(fontFamily = Nunito, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
+    val label = small.copy(fontWeight = FontWeight.Bold)
+    val tab = label.copy(fontSize = 12.sp, lineHeight = 15.sp)
+    val mono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 18.sp)
+}
+
+private fun Typography.nunito() = copy(
+    bodyLarge = bodyLarge.copy(fontFamily = Nunito), bodyMedium = bodyMedium.copy(fontFamily = Nunito),
+    labelLarge = labelLarge.copy(fontFamily = Nunito), titleMedium = titleMedium.copy(fontFamily = Nunito),
 )
 
 //========== THEME ==========
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun BuilderTheme(settings: Settings, content: @Composable () -> Unit) {
-    val dark = when (settings.themeMode) {
-        ThemeMode.SYSTEM -> isSystemInDarkTheme()
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
-    }
-    val context = LocalContext.current
+    val dark = isDarkTheme(settings)
     val dynamic = settings.dynamicColor && Build.VERSION.SDK_INT >= 31
-    var scheme = when {
-        dynamic && dark -> dynamicDarkColorScheme(context)
-        dynamic -> dynamicLightColorScheme(context)
-        dark -> Dark
-        else -> Light
+    var colors = if (dark) DarkPalette else LightPalette
+    if (dynamic) {
+        val context = LocalContext.current
+        colors = colors.from(if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context), dark)
     }
-    if (dark && settings.amoled) scheme = scheme.amoled()
-    CompositionLocalProvider(LocalStatusColors provides if (dark) DarkStatus else LightStatus) {
-        MaterialExpressiveTheme(
-            colorScheme = scheme,
-            motionScheme = MotionScheme.expressive(),
-            typography = ExpressiveType,
+    if (dark && settings.amoled) colors = colors.amoled(dynamic)
+    MaterialTheme(colorScheme = colors.scheme(dark), typography = Typography().nunito()) {
+        CompositionLocalProvider(
+            LocalPalette provides colors,
+            LocalContentColor provides colors.ink,
+            LocalTextStyle provides Type.body,
             content = content,
         )
     }

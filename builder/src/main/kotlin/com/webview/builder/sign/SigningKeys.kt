@@ -19,6 +19,9 @@ import javax.crypto.spec.GCMParameterSpec
 
 //========== SIGNING KEYS ==========
 
+/** What the builder signs with now. */
+enum class KeyStatus { NONE, AUTOMATIC, RELEASE }
+
 /** The key the builder signs with, and what it is. */
 class SigningKey(
     val alias: String,
@@ -50,6 +53,14 @@ class SigningKeys(private val context: Context) {
     private val prefs = context.getSharedPreferences("signing", Context.MODE_PRIVATE)
 
     fun hasKey() = file.isFile && prefs.contains(KEY_PASSWORD)
+
+    /** Cheap: does not open the key. */
+    val status: KeyStatus
+        get() = when {
+            !hasKey() -> KeyStatus.NONE
+            prefs.getBoolean(KEY_AUTOMATIC, false) -> KeyStatus.AUTOMATIC
+            else -> KeyStatus.RELEASE
+        }
 
     /** The stored key, or null when there is none yet. */
     fun load(): SigningKey? {
