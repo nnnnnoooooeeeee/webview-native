@@ -212,7 +212,7 @@ private fun BuildBar(app: BuilderApp, count: Int, enabled: Boolean, onBuild: () 
     var text by remember(next) { mutableStateOf(next.toString()) }
     val valid = (text.toIntOrNull() ?: 0) >= 1
     DockActions {
-        Text("Build number", Modifier.weight(1f).padding(start = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("Build number", Modifier.weight(1f).padding(start = 10.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
         Input(
             "Build number", text,
             onValue = { typed ->

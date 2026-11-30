@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,6 +32,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -46,7 +49,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -83,6 +85,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.webview.builder.data.Validation
 import java.io.File
+import java.util.Locale
 
 //========== SCREEN LAYOUT ==========
 // Every screen: a head row, a body (icons or a white sheet) and the dock.
@@ -424,24 +427,31 @@ fun Swatches(colors: List<String>, value: String, label: String, modifier: Modif
 }
 
 /** Ready-made colors, a picker for any color and the color's code. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ColorRow(label: String, colors: List<String>, value: String, onPick: (String) -> Unit) {
     var picking by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Caption(label)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        // On a narrow phone the code moves to its own line.
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
             Swatches(colors, value, label, onPick = onPick)
             val dash = palette.dash
             Box(
                 Modifier.size(34.dp).clip(RoundedCornerShape(12.dp)).background(parseColor(value))
                     .drawBehind { dashedBorder(dash, 12.dp.toPx()) }
-                    .clickable(role = Role.Button) { picking = true }
+                    .toggleable(picking, role = Role.Button) { picking = it }
                     .semantics { contentDescription = "$label, any color" },
             )
-            HexInput("$label code", value, Modifier.weight(1f), onPick)
+            HexInput("$label code", value, Modifier.weight(1f).widthIn(min = 80.dp), onPick)
         }
+        if (picking) AnyColor(label, value, onPick)
     }
-    if (picking) ColorPanel(label, value, onDismiss = { picking = false }, onPick = { picking = false; onPick(it) })
 }
 
 /** A color's #RRGGBB code; only complete codes are passed on. */
@@ -459,25 +469,26 @@ fun HexInput(label: String, value: String, modifier: Modifier = Modifier, onPick
     )
 }
 
-/** Any color, by hue, saturation and brightness. */
+/** Sliders for any color, by hue, saturation and brightness. */
 @Composable
-private fun ColorPanel(label: String, value: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
-    val start = remember { FloatArray(3).also { android.graphics.Color.colorToHSV(runCatching { android.graphics.Color.parseColor(value) }.getOrDefault(-1), it) } }
-    var hue by remember { mutableFloatStateOf(start[0]) }
-    var saturation by remember { mutableFloatStateOf(start[1]) }
-    var brightness by remember { mutableFloatStateOf(start[2]) }
-    val hex = "#%06X".format(android.graphics.Color.HSVToColor(floatArrayOf(hue, saturation, brightness)) and 0xFFFFFF)
-    Panel(onDismiss) {
-        Title(label)
-        Box(Modifier.fillMaxWidth().heightIn(min = 72.dp).clip(RoundedCornerShape(20.dp)).background(parseColor(hex)), contentAlignment = Alignment.Center) {
-            Text(hex, style = Type.mono, color = parseColor(TextIcon.inkOn(hex)))
-        }
-        LabelledSlider("Hue", hue, 0f..360f) { hue = it }
-        LabelledSlider("Saturation", saturation, 0f..1f) { saturation = it }
-        LabelledSlider("Brightness", brightness, 0f..1f) { brightness = it }
-        PanelButtons(onDismiss) { Btn("Use this color", { onPick(hex) }, Modifier.weight(1f), Kind.PRIMARY) }
+private fun AnyColor(label: String, value: String, onPick: (String) -> Unit) {
+    // Kept apart from the color: gray and black have no hue to read back.
+    val hsv = remember { mutableStateOf(hsvOf(value)) }
+    if (hexOf(hsv.value) != value.uppercase()) hsv.value = hsvOf(value)
+    fun change(part: Int, to: Float) {
+        hsv.value = hsv.value.copyOf().also { it[part] = to }
+        onPick(hexOf(hsv.value))
     }
+    LabelledSlider("$label hue", hsv.value[0], 0f..360f) { change(0, it) }
+    LabelledSlider("$label saturation", hsv.value[1], 0f..1f) { change(1, it) }
+    LabelledSlider("$label brightness", hsv.value[2], 0f..1f) { change(2, it) }
 }
+
+private fun hsvOf(hex: String) = FloatArray(3).also {
+    android.graphics.Color.colorToHSV(runCatching { android.graphics.Color.parseColor(hex) }.getOrDefault(-1), it)
+}
+
+private fun hexOf(hsv: FloatArray) = "#%06X".format(Locale.ROOT, android.graphics.Color.HSVToColor(hsv) and 0xFFFFFF)
 
 @Composable
 fun LabelledSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, text: String? = null, onValue: (Float) -> Unit) {

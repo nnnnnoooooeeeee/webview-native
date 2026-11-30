@@ -17,6 +17,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
@@ -66,15 +67,19 @@ private fun Palette.amoled(dynamic: Boolean) =
     if (dynamic) copy(ground = Color.Black)
     else copy(ground = Color.Black, sheet = Color(0xFF15172B), well = Color(0xFF2A2D50))
 
-/** The same roles with colors from the wallpaper. Success and warning keep their meaning, so they stay. */
+/**
+ * The same roles with colors from the wallpaper. The tints are mixed from the
+ * surface and the primary color, so text in onSurface is readable on all of
+ * them. Success and warning keep their meaning, so they stay.
+ */
 private fun Palette.from(s: ColorScheme, dark: Boolean) = copy(
-    ground = if (dark) s.surface else s.secondaryContainer,
-    ink = if (dark) s.onSurface else s.onSecondaryContainer,
+    ground = if (dark) s.surface else lerp(s.surface, s.primary, 0.16f),
+    ink = s.onSurface,
     soft = s.onSurfaceVariant,
-    well = if (dark) s.surfaceContainerHighest else s.surfaceContainerHigh,
+    well = if (dark) s.surfaceContainerHighest else lerp(s.surfaceContainerLowest, s.primary, 0.07f),
     sheet = if (dark) s.surfaceContainer else s.surfaceContainerLowest,
     pri = s.primary, onPri = s.onPrimary,
-    line = s.outlineVariant, rest = if (dark) s.outlineVariant else s.inversePrimary, dash = s.outline,
+    line = s.outlineVariant, rest = if (dark) s.outlineVariant else lerp(s.surface, s.primary, 0.36f), dash = s.outline,
     bad = s.error, onBad = s.onError, badBg = s.errorContainer, badInk = s.onErrorContainer,
 )
 
